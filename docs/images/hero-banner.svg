@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="FreeFlix — Rust + Tauri v2 Desktop Media Streaming App">
+  <!--
+    EASTER EGG #1 (SVG Source Reel):
+    "The cinema never closes on 127.0.0.1."
+    Secret key combo inside the app: Alt + Shift + Z
+    If you're inspecting this SVG source, check the bottom-right film frame stamp: FF-010-Z.
+  -->
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#08080C" />
+      <stop offset="55%" stop-color="#0E0E15" />
+      <stop offset="100%" stop-color="#16090D" />
+    </linearGradient>
+    <radialGradient id="redGlowLeft" cx="18%" cy="35%" r="48%">
+      <stop offset="0%" stop-color="#E50914" stop-opacity="0.30" />
+      <stop offset="100%" stop-color="#E50914" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="redGlowRight" cx="88%" cy="75%" r="45%">
+      <stop offset="0%" stop-color="#E50914" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#E50914" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="logoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF2A36" />
+      <stop offset="100%" stop-color="#B80710" />
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E50914" stop-opacity="0.7" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#E50914" stop-opacity="0.4" />
+    </linearGradient>
+    <pattern id="gridDots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#FFFFFF" fill-opacity="0.06" />
+    </pattern>
+  </defs>
+
+  <!-- Base Card -->
+  <rect width="1200" height="360" rx="20" fill="url(#bgGrad)" />
+  <rect width="1200" height="360" rx="20" fill="url(#gridDots)" />
+  <rect width="1200" height="360" rx="20" fill="url(#redGlowLeft)" />
+  <rect width="1200" height="360" rx="20" fill="url(#redGlowRight)" />
+  <rect x="1.5" y="1.5" width="1197" height="357" rx="19" fill="none" stroke="url(#borderGrad)" stroke-width="1.5" />
+
+  <!-- Subtle Film Strip Perforations (Top & Bottom) -->
+  <g fill="#FFFFFF" fill-opacity="0.06">
+    <rect x="36" y="14" width="20" height="10" rx="3" />
+    <rect x="76" y="14" width="20" height="10" rx="3" />
+    <rect x="116" y="14" width="20" height="10" rx="3" />
+    <rect x="156" y="14" width="20" height="10" rx="3" />
+    <rect x="1024" y="14" width="20" height="10" rx="3" />
+    <rect x="1064" y="14" width="20" height="10" rx="3" />
+    <rect x="1104" y="14" width="20" height="10" rx="3" />
+    <rect x="1144" y="14" width="20" height="10" rx="3" />
+
+    <rect x="36" y="336" width="20" height="10" rx="3" />
+    <rect x="76" y="336" width="20" height="10" rx="3" />
+    <rect x="116" y="336" width="20" height="10" rx="3" />
+    <rect x="156" y="336" width="20" height="10" rx="3" />
+    <rect x="1024" y="336" width="20" height="10" rx="3" />
+    <rect x="1064" y="336" width="20" height="10" rx="3" />
+    <rect x="1104" y="336" width="20" height="10" rx="3" />
+    <rect x="1144" y="336" width="20" height="10" rx="3" />
+  </g>
+
+  <!-- Left Content: Brand Icon & Title -->
+  <g transform="translate(76, 82)">
+    <!-- App Emblem -->
+    <rect x="0" y="0" width="76" height="76" rx="18" fill="url(#logoGrad)" />
+    <rect x="1" y="1" width="74" height="74" rx="17" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5" />
+    <text x="38" y="54" text-anchor="middle" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="46" font-weight="900" fill="#FFFFFF">F</text>
+
+    <!-- Title -->
+    <text x="98" y="42" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="52" font-weight="900" letter-spacing="-1.5" fill="#FFFFFF">
+      FREE<tspan fill="#E50914">FLIX</tspan>
+    </text>
+
+    <!-- Live Status Pill -->
+    <g transform="translate(100, 56)">
+      <rect x="0" y="0" width="246" height="24" rx="12" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.12" />
+      <circle cx="14" cy="12" r="4" fill="#22C55E">
+        <animate attributeName="opacity" values="1;0.35;1" dur="2.2s" repeatCount="indefinite" />
+      </circle>
+      <text x="26" y="16" font-family="ui-monospace, Consolas, monospace" font-size="11.5" fill="#D4D4D8">
+        RUST + TAURI v2 • REACT 19
+      </text>
+    </g>
+
+    <!-- Tagline -->
+    <text x="2" y="128" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="21" font-weight="600" fill="#F4F4F5">
+      Zero-Buffer, Ad-Blocked, Netflix-Grade Desktop Streaming
+    </text>
+    <text x="2" y="156" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14.5" fill="#A1A1AA">
+      Local Rust HLS proxy with 64 MB lookahead • uBlock EasyList WebView2 shield • Aspect-locked Mini-PiP
+    </text>
+
+    <!-- Tech Feature Pills -->
+    <g transform="translate(0, 182)" font-family="ui-monospace, Consolas, monospace" font-size="12">
+      <rect x="0" y="0" width="132" height="30" rx="8" fill="#E50914" fill-opacity="0.16" stroke="#E50914" stroke-opacity="0.45" />
+      <text x="66" y="19" text-anchor="middle" fill="#FCA5A5">Alt+Shift+Z PiP</text>
+
+      <rect x="144" y="0" width="144" height="30" rx="8" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14" />
+      <text x="216" y="19" text-anchor="middle" fill="#E4E4E7">adblock Engine</text>
+
+      <rect x="300" y="0" width="152" height="30" rx="8" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14" />
+      <text x="376" y="19" text-anchor="middle" fill="#E4E4E7">Intro/Credits Skip</text>
+
+      <rect x="464" y="0" width="146" height="30" rx="8" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14" />
+      <text x="537" y="19" text-anchor="middle" fill="#E4E4E7">Signed Auto-Update</text>
+    </g>
+  </g>
+
+  <!-- Right Side Decorative Player Card -->
+  <g transform="translate(808, 68)">
+    <rect x="0" y="0" width="320" height="214" rx="16" fill="#14141A" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5" />
+    <!-- Top Mini Bar -->
+    <rect x="14" y="14" width="292" height="128" rx="10" fill="#0B0B0F" stroke="#FFFFFF" stroke-opacity="0.08" />
+    <circle cx="160" cy="78" r="24" fill="#E50914" fill-opacity="0.92" />
+    <polygon points="153,67 173,78 153,89" fill="#FFFFFF" />
+    <!-- Latency Badge -->
+    <rect x="24" y="24" width="108" height="20" rx="6" fill="#18181B" stroke="#22C55E" stroke-opacity="0.45" />
+    <circle cx="35" cy="34" r="3" fill="#22C55E" />
+    <text x="44" y="38" font-family="ui-monospace, Consolas, monospace" font-size="10" fill="#86EFAC">PROXY 127.0.0.1</text>
+
+    <!-- Skip Intro Chip -->
+    <rect x="218" y="114" width="78" height="20" rx="6" fill="#E50914" fill-opacity="0.88" />
+    <text x="257" y="128" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">Skip Intro</text>
+
+    <!-- Progress Bar -->
+    <rect x="14" y="156" width="292" height="5" rx="2.5" fill="#27272A" />
+    <rect x="14" y="156" width="198" height="5" rx="2.5" fill="#3F3F46" />
+    <rect x="14" y="156" width="142" height="5" rx="2.5" fill="#E50914" />
+    <circle cx="156" cy="158.5" r="5.5" fill="#FFFFFF" />
+
+    <!-- Bottom Controls -->
+    <text x="16" y="188" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#A1A1AA">1080p • 1.0x • HLS</text>
+    <rect x="234" y="172" width="72" height="22" rx="6" fill="#FFFFFF" fill-opacity="0.08" />
+    <text x="270" y="187" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10" fill="#E4E4E7">PiP LOCK</text>
+  </g>
+
+  <!-- Subtle Film Reel Easter Egg Stamp -->
+  <text x="1152" y="324" text-anchor="end" font-family="ui-monospace, Consolas, monospace" font-size="10" fill="#FFFFFF" fill-opacity="0.22">
+    REEL #01 • FF-010-Z • 35MM
+  </text>
+</svg>

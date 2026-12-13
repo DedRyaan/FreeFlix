@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="FreeFlix Unified HUD and Aspect-Locked Mini-PiP Showcase">
+  <defs>
+    <linearGradient id="pipBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#09090D" />
+      <stop offset="100%" stop-color="#13131A" />
+    </linearGradient>
+    <linearGradient id="stageGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E1B2E" />
+      <stop offset="50%" stop-color="#18181F" />
+      <stop offset="100%" stop-color="#291217" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="340" rx="18" fill="url(#pipBg)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5" />
+
+  <!-- Left Panel: Unified Netflix HUD -->
+  <g transform="translate(32, 28)">
+    <text x="0" y="16" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#FFFFFF">
+      Unified Netflix HUD (Auto-Fading Overlay)
+    </text>
+    <rect x="0" y="30" width="690" height="256" rx="14" fill="url(#stageGrad)" stroke="#FFFFFF" stroke-opacity="0.14" />
+
+    <!-- Top HUD Bar -->
+    <rect x="14" y="42" width="662" height="44" rx="10" fill="#0B0B0F" fill-opacity="0.82" stroke="#FFFFFF" stroke-opacity="0.1" />
+    <circle cx="36" cy="64" r="12" fill="#FFFFFF" fill-opacity="0.1" />
+    <text x="36" y="68" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="#FFFFFF">←</text>
+    <text x="58" y="61" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#FFFFFF">Breaking Bad</text>
+    <text x="58" y="75" font-family="ui-monospace, monospace" font-size="10" fill="#A1A1AA">S1 • E1 — Pilot</text>
+
+    <!-- Top HUD Pills -->
+    <g font-family="system-ui, sans-serif" font-size="10.5" font-weight="700">
+      <rect x="266" y="51" width="76" height="26" rx="13" fill="#E50914" />
+      <text x="304" y="68" text-anchor="middle" fill="#FFFFFF">Skip Intro</text>
+
+      <rect x="348" y="51" width="64" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.1" />
+      <text x="380" y="68" text-anchor="middle" fill="#E4E4E7">Next Ep</text>
+
+      <rect x="418" y="51" width="68" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.1" />
+      <text x="452" y="68" text-anchor="middle" fill="#E4E4E7">Episodes</text>
+
+      <rect x="492" y="51" width="94" height="26" rx="13" fill="#22C55E" fill-opacity="0.18" stroke="#22C55E" stroke-opacity="0.45" />
+      <text x="539" y="68" text-anchor="middle" fill="#86EFAC">VidLink 142ms</text>
+
+      <rect x="592" y="51" width="74" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.14" />
+      <text x="629" y="68" text-anchor="middle" fill="#FFFFFF">Mini-PiP</text>
+    </g>
+
+    <!-- Center Play Glyph -->
+    <circle cx="345" cy="158" r="28" fill="#E50914" fill-opacity="0.92" />
+    <polygon points="337,145 360,158 337,171" fill="#FFFFFF" />
+
+    <!-- Bottom Scrubber Bar -->
+    <rect x="14" y="226" width="662" height="48" rx="10" fill="#0B0B0F" fill-opacity="0.86" />
+    <rect x="30" y="236" width="630" height="5" rx="2.5" fill="#27272A" />
+    <rect x="30" y="236" width="420" height="5" rx="2.5" fill="#52525B" />
+    <rect x="30" y="236" width="290" height="5" rx="2.5" fill="#E50914" />
+    <circle cx="320" cy="238.5" r="5" fill="#FFFFFF" />
+    <text x="30" y="263" font-family="ui-monospace, monospace" font-size="11" fill="#E4E4E7">▶  -10s  +10s   🔊 18:24 / 58:10</text>
+    <text x="656" y="263" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" fill="#A1A1AA">1.0x • CC • 1080p • ⛶</text>
+  </g>
+
+  <!-- Right Panel: Zero-Crop Mini-PiP -->
+  <g transform="translate(758, 28)">
+    <text x="0" y="16" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#FFFFFF">
+      Aspect-Locked Mini-PiP (Alt+Shift+Z)
+    </text>
+
+    <!-- Desktop Tray Background Hint -->
+    <rect x="0" y="30" width="410" height="256" rx="14" fill="#0B0B0F" stroke="#FFFFFF" stroke-opacity="0.08" stroke-dasharray="6 5" />
+    <text x="205" y="60" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" fill="#71717A">
+      Main window hidden to System Tray
+    </text>
+
+    <!-- Floating PiP Window (4:3 or 16:9 tight fit) -->
+    <g transform="translate(55, 84)">
+      <rect x="0" y="0" width="300" height="170" rx="12" fill="url(#stageGrad)" stroke="#E50914" stroke-opacity="0.65" stroke-width="2" />
+      <!-- Minimal Top Drag Strip -->
+      <rect x="10" y="10" width="280" height="26" rx="7" fill="#0B0B0F" fill-opacity="0.72" />
+      <text x="20" y="27" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">S1:E1 • Pilot</text>
+      <text x="278" y="27" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="#FCA5A5">↗ Expand</text>
+
+      <!-- Tight Video Fit Callout -->
+      <circle cx="150" cy="88" r="20" fill="#E50914" fill-opacity="0.9" />
+      <polygon points="144,79 161,88 144,97" fill="#FFFFFF" />
+
+      <!-- Bottom Micro Bar -->
+      <rect x="10" y="140" width="280" height="18" rx="6" fill="#0B0B0F" fill-opacity="0.78" />
+      <rect x="18" y="147" width="196" height="4" rx="2" fill="#E50914" />
+      <text x="282" y="152" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.5" fill="#D4D4D8">NO BLACK BARS</text>
+    </g>
+
+    <text x="205" y="275" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" fill="#A1A1AA">
+      WindowEvent::Resized locks frame to video aspectRatio
+    </text>
+  </g>
+</svg>
