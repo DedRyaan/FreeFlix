@@ -19,16 +19,16 @@
 
 <br />
 
-[![Release v0.1.0](https://img.shields.io/badge/Release-v0.1.0-E50914?style=for-the-badge&logo=github)](https://github.com/DedRyaan/FreeFlix/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/badge/Releases-Win_%7C_Linux_%7C_macOS_%7C_Android-E50914?style=for-the-badge&logo=github)](https://github.com/DedRyaan/FreeFlix/releases/latest)
 [![Rust](https://img.shields.io/badge/Backend-Rust_1.x_+_Tauri_v2-F97316?style=for-the-badge&logo=rust&logoColor=white)](src-tauri/Cargo.toml)
 [![React 19](https://img.shields.io/badge/Frontend-React_19_+_TypeScript-3B82F6?style=for-the-badge&logo=react&logoColor=white)](package.json)
 [![Adblock](https://img.shields.io/badge/Shield-adblock_EasyList-22C55E?style=for-the-badge&logo=ublockorigin&logoColor=white)](src-tauri/src/adblock.rs)
-[![Platform](https://img.shields.io/badge/Windows-x64_NSIS_%26_MSI-0EA5E9?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/DedRyaan/FreeFlix/releases/latest)
+[![DoH](https://img.shields.io/badge/DNS-1.1.1.1_DoH_+_Mirror_Failover-0EA5E9?style=for-the-badge)](#-what-makes-freeflix-fast--clean)
 [![Reel 01](https://img.shields.io/badge/35mm-FF--010--Z-18181B?style=for-the-badge)](#-the-projection-booth-easter-eggs)
 
-**A fast, reactive, ad-blocked desktop streaming shell built with Rust (`Tauri v2`, `axum`, `tokio`, `rusqlite`, `moka`) and `React 19 + TypeScript + Tailwind CSS`.**
+**A fast, reactive, ad-blocked cross-platform media streaming app built with Rust (`Tauri v2`, `axum`, `tokio`, `rusqlite`, `moka`) and `React 19 + TypeScript + Tailwind CSS`.**
 
-[Download v0.1.0 Installer](https://github.com/DedRyaan/FreeFlix/releases/tag/v0.1.0) • [Architecture](#-architecture) • [Keyboard Shortcuts](#-keyboard-shortcuts) • [Build from Source](#-development--building) • [🎞️ Secret Reel](#-the-projection-booth-easter-eggs)
+[Download Latest Release](https://github.com/DedRyaan/FreeFlix/releases/latest) • [Architecture](#-architecture) • [Keyboard Shortcuts](#-keyboard-shortcuts) • [Build from Source](#-development--building) • [🎞️ Secret Reel](#-the-projection-booth-easter-eggs)
 
 </div>
 
@@ -42,6 +42,8 @@
 - **Concurrent Stream Provider Racer:** Queries **PrimeWire**, **VidLink**, **VidSrc**, **VidCore**, and **VidFast** in parallel, scoring healthy responses by availability, HLS directness, and latency.
 - **Dual Intro & Credits Auto-Skip:** Queries **TheIntroDB v3** and **IntroDB.app** concurrently for intro, recap, and end-credit windows, with automatic next-episode countdown and playback.
 - **Zero-Crop Mini-PiP & System Tray Mode (`Alt+Shift+Z`):** Shrinks playback into an always-on-top frameless Mini-PiP window while hiding the main window to the system tray. Resizing locks directly to the video's native aspect ratio (`WindowEvent::Resized`) so there are **no black bars and no cropping**.
+- **Built-in ISP / DNS Block Bypass (`DoH` + Mirror Failover + Local Tunnel):** Built-in **DNS-over-HTTPS** (`1.1.1.1` / `1.0.0.1` / `8.8.8.8`) inside Rust's `reqwest` client (`src-tauri/src/doh.rs`), automatic multi-mirror failover across upstream provider domains (`PrimeWire`, `VidSrc`, `VidLink`, `VidFast`, `VidCore`), and an instant **Bypass ISP / DoH Tunnel** mode (`http://127.0.0.1:<port>/tunnel`) for WebView iframes.
+- **Zero-Setup Catalog (Pre-Installed TMDB + Keyless Fallback):** Official releases ship with TMDB baked in at compile time (`TMDB_API_KEY` secret), while local/source builds without a key automatically fall back to the keyless **Cinemeta** catalog + IMDB stream resolution (`src-tauri/src/tmdb.rs`). Users can still override with their own TMDB key anytime in **Settings**.
 - **Instant Discovery & Local SQLite Persistence:** Full-bleed Hero Billboard, **Continue Watching** (with quick `i` details inspect & auto-save every 10s), **My Watchlist**, **PrimeWire DB** tab, debounced `250ms` search, `moka` TTL caching, and signed in-app auto-updates via GitHub Releases (`latest.json`).
 
 ---
@@ -77,11 +79,18 @@
 
 ## 🚀 Quick Start
 
-### Option A: Install Pre-Built Windows Release (Recommended)
+### Install Pre-Built Releases (Windows, Linux, macOS, Android)
 
-1. Download **`FreeFlix_0.1.0_x64-setup.exe`** (user-mode NSIS installer, supports signed in-app auto-updates) or **`FreeFlix_0.1.0_x64_en-US.msi`** from [**Releases v0.1.0**](https://github.com/DedRyaan/FreeFlix/releases/tag/v0.1.0).
-2. Launch **FreeFlix**, open **Settings** (gear icon in top right), and paste your free **TMDB API Key** (v3) or **Read Access Token** from [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api).
-3. Click **Save** — Trending, Movies, TV Shows, Search, and Episode lists load immediately.
+Download the build for your device from [**GitHub Releases (Latest)**](https://github.com/DedRyaan/FreeFlix/releases/latest):
+
+| Platform | Package | Notes |
+| :--- | :--- | :--- |
+| **Windows (x64)** | `FreeFlix_*_x64-setup.exe` / `.msi` | Recommended `.exe` supports signed in-app auto-updates |
+| **Linux (x64)** | `FreeFlix_*_amd64.AppImage` / `.deb` / `.rpm` | Built with WebKitGTK 4.1 + Ayatana tray support |
+| **macOS (Universal)** | `FreeFlix_*_universal.dmg` / `.app.tar.gz` | Apple Silicon (`arm64`) + Intel (`x86_64`) universal binary |
+| **Android (ARM64)** | `FreeFlix_android_arm64.apk` | Sideloadable APK with local Rust proxy cleartext permission |
+
+Official release builds include TMDB pre-configured out of the box — just install, open, and stream. You can optionally add your own TMDB key or toggle ISP DoH Tunneling anytime in **Settings**.
 
 ---
 

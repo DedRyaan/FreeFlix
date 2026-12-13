@@ -128,6 +128,7 @@ export interface SubtitleTrack {
 export interface StreamSource {
   url: string;
   proxiedUrl: string;
+  tunnelUrl?: string;
   quality: string;
   isHls: boolean;
   sourceType: "hls" | "mp4" | "embed";
@@ -197,6 +198,9 @@ export interface AppSettings {
   preferred_quality: string;
   hardware_acceleration: string;
   proxy_buffer_size_mb: string;
+  doh_enabled?: string;
+  isp_tunnel_mode?: string;
+  has_builtin_tmdb_key?: string;
   update_manifest_url?: string;
   [key: string]: string | undefined;
 }

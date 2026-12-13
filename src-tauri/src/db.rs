@@ -232,6 +232,20 @@ impl Database {
                 )?;
             }
 
+            if current_version < 3 {
+                conn.execute_batch(
+                    r#"
+                    BEGIN;
+                    INSERT OR IGNORE INTO app_settings (key, value) VALUES
+                        ('doh_enabled', 'true'),
+                        ('isp_tunnel_mode', 'off');
+                    INSERT INTO schema_migrations (version, applied_at)
+                    VALUES (3, strftime('%s', 'now'));
+                    COMMIT;
+                    "#,
+                )?;
+            }
+
             Ok(())
         })
     }

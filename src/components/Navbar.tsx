@@ -21,7 +21,8 @@ export function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  const missingApiKey = !settings?.tmdb_api_key?.trim();
+  const missingApiKey =
+    !settings?.tmdb_api_key?.trim() && settings?.has_builtin_tmdb_key !== "true";
 
   return (
     <header

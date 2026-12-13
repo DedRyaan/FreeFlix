@@ -21,6 +21,8 @@ export function SettingsModal() {
   const [introSkipSecs, setIntroSkipSecs] = useState("85");
   const [quality, setQuality] = useState("1080p");
   const [hwAccel, setHwAccel] = useState(true);
+  const [dohEnabled, setDohEnabled] = useState(true);
+  const [ispTunnelAlways, setIspTunnelAlways] = useState(false);
   const [bufferMb, setBufferMb] = useState("64");
   const [updateManifestUrl, setUpdateManifestUrl] = useState("");
   const [appVersion, setAppVersion] = useState("0.1.0");
@@ -49,6 +51,8 @@ export function SettingsModal() {
       setIntroSkipSecs(settings.intro_skip_secs || "85");
       setQuality(settings.preferred_quality || "1080p");
       setHwAccel(settings.hardware_acceleration !== "false");
+      setDohEnabled(settings.doh_enabled !== "false");
+      setIspTunnelAlways(settings.isp_tunnel_mode === "always");
       setBufferMb(settings.proxy_buffer_size_mb || "64");
       setUpdateManifestUrl(settings.update_manifest_url || "");
       setSavedToast(false);
@@ -80,6 +84,8 @@ export function SettingsModal() {
         intro_skip_secs: introSkipSecs,
         preferred_quality: quality,
         hardware_acceleration: hwAccel ? "true" : "false",
+        doh_enabled: dohEnabled ? "true" : "false",
+        isp_tunnel_mode: ispTunnelAlways ? "always" : "off",
         proxy_buffer_size_mb: bufferMb,
         update_manifest_url: updateManifestUrl.trim(),
       });
@@ -157,19 +163,34 @@ export function SettingsModal() {
 
         <form onSubmit={handleSave} className="p-6 space-y-5 overflow-y-auto">
           <div className="space-y-1.5">
-            <label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              <KeyRound className="w-3.5 h-3.5 text-red-500" />
-              TMDB API Key or Read Access Token
+            <label className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <span className="flex items-center gap-2">
+                <KeyRound className="w-3.5 h-3.5 text-red-500" />
+                TMDB API Key or Read Access Token
+              </span>
+              {settings?.has_builtin_tmdb_key === "true" ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold normal-case">
+                  Built-in Key Active
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/35 text-blue-300 text-[10px] font-bold normal-case">
+                  Keyless Catalog Fallback Active
+                </span>
+              )}
             </label>
             <input
               type="password"
               value={tmdbKey}
               onChange={(e) => setTmdbKey(e.target.value)}
-              placeholder="Paste your TMDB v3 API key or v4 Bearer token..."
+              placeholder={
+                settings?.has_builtin_tmdb_key === "true"
+                  ? "Built-in TMDB key active (optional override)..."
+                  : "Optional: paste your TMDB v3 API key or v4 Bearer token..."
+              }
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0F] border border-white/12 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-red-500"
             />
             <p className="text-[11px] text-zinc-500">
-              Stored locally in SQLite app data. Used with Rust moka in-memory caching.
+              Optional override stored locally in SQLite. Works out-of-the-box with built-in TMDB / keyless fallback.
             </p>
           </div>
 
@@ -411,6 +432,40 @@ export function SettingsModal() {
                 type="checkbox"
                 checked={autoplay}
                 onChange={(e) => setAutoplay(e.target.checked)}
+                className="w-4 h-4 accent-red-600"
+              />
+            </label>
+
+            <label className="flex items-center justify-between p-3 rounded-xl bg-[#0B0B0F] border border-white/8 cursor-pointer">
+              <div>
+                <p className="text-sm font-medium text-white">
+                  Built-in DNS-over-HTTPS (1.1.1.1 / 8.8.8.8)
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Bypass ISP DNS blocks &amp; auto-rotate provider mirrors in Rust
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={dohEnabled}
+                onChange={(e) => setDohEnabled(e.target.checked)}
+                className="w-4 h-4 accent-red-600"
+              />
+            </label>
+
+            <label className="flex items-center justify-between p-3 rounded-xl bg-[#0B0B0F] border border-white/8 cursor-pointer">
+              <div>
+                <p className="text-sm font-medium text-white">
+                  Always Tunnel Embed Players Through DoH Proxy
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Enable if your ISP blocks embed domains inside the WebView iframe
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={ispTunnelAlways}
+                onChange={(e) => setIspTunnelAlways(e.target.checked)}
                 className="w-4 h-4 accent-red-600"
               />
             </label>

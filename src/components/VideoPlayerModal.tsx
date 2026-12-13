@@ -124,6 +124,7 @@ export function VideoPlayerModal() {
 
   const [embedLang, setEmbedLang] = useState<string>("en");
   const [embedReloadKey, setEmbedReloadKey] = useState<number>(0);
+  const [useIspTunnel, setUseIspTunnel] = useState<boolean>(false);
 
   const [autoSkipIntro, setAutoSkipIntro] = useState<boolean>(true);
   const [introWindow, setIntroWindow] = useState<{ start: number; end: number }>({
@@ -182,6 +183,7 @@ export function VideoPlayerModal() {
     setIntroToast(null);
     setPlaybackRate(1);
     setEmbedReloadKey(0);
+    setUseIspTunnel(settings?.isp_tunnel_mode === "always");
     setEmbedStreamStarted(false);
     videoAspectRef.current = undefined;
     setDrawerSeason(playerSession.season || 1);
@@ -280,7 +282,7 @@ export function VideoPlayerModal() {
     if (!segmentsLoaded && (isPrimeWire || isVidFast || isVidLink)) return null;
 
     try {
-      const u = new URL(activeSource.proxiedUrl);
+      const u = new URL(activeSource.url);
       let startAt = Math.floor(seekTimestampRef.current);
 
       // For PrimeWire / VidFast / VidLink TV episodes starting near 0 with Auto Skip Intro enabled
@@ -331,9 +333,17 @@ export function VideoPlayerModal() {
         if (startAt > 2) u.searchParams.set("startAt", String(startAt));
         if (embedLang && embedLang !== "off") u.searchParams.set("ds_lang", embedLang);
       }
-      return u.toString();
+      const resolvedUrl = u.toString();
+      if (useIspTunnel && activeSource.tunnelUrl) {
+        const tunnelBase = new URL(activeSource.tunnelUrl);
+        tunnelBase.searchParams.set("url", resolvedUrl);
+        return tunnelBase.toString();
+      }
+      return resolvedUrl;
     } catch {
-      return activeSource.proxiedUrl;
+      return useIspTunnel && activeSource.tunnelUrl
+        ? activeSource.tunnelUrl
+        : activeSource.proxiedUrl;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -345,6 +355,7 @@ export function VideoPlayerModal() {
     isVidCore,
     embedLang,
     embedReloadKey,
+    useIspTunnel,
     playerSession?.tmdbId,
     playerSession?.season,
     playerSession?.episode,
@@ -1619,6 +1630,25 @@ export function VideoPlayerModal() {
                 </div>
               )}
             </div>
+          )}
+
+          {isEmbedSource && activeSource?.tunnelUrl && (
+            <button
+              onClick={() => {
+                setUseIspTunnel((v) => !v);
+                setEmbedReloadKey((k) => k + 1);
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                useIspTunnel
+                  ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
+                  : "bg-white/10 border-white/15 text-zinc-200 hover:bg-white/20"
+              }`}
+              title="Route iframe through FreeFlix DoH 1.1.1.1 proxy to bypass ISP blocks"
+            >
+              <span className="hidden sm:inline">
+                {useIspTunnel ? "DoH Tunnel: ON" : "Bypass ISP"}
+              </span>
+            </button>
           )}
 
           {isEmbedSource && embedStreamStarted && (

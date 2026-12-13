@@ -2,6 +2,7 @@ pub mod adblock;
 pub mod cache;
 pub mod commands;
 pub mod db;
+pub mod doh;
 pub mod error;
 pub mod intro;
 pub mod primewire;
@@ -9,20 +10,27 @@ pub mod proxy;
 pub mod stream;
 pub mod tmdb;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::WindowEvent;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing_subscriber::EnvFilter;
 
 use crate::adblock::AdblockEngine;
 use crate::cache::AppCaches;
 use crate::db::Database;
+use crate::doh::DohResolver;
 use crate::intro::IntroClient;
 use crate::primewire::PrimeWireClient;
 use crate::proxy::{start_proxy_server, ProxyState};
@@ -39,6 +47,7 @@ pub struct AppState {
     pub proxy: ProxyState,
     pub providers: ProviderManager,
     pub http: Client,
+    pub doh: DohResolver,
 }
 
 #[derive(Default)]
@@ -59,6 +68,7 @@ pub struct WindowModeState {
     pub inner: Mutex<WindowModeInner>,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn enter_pip_window(app: &AppHandle, aspect_ratio: Option<f64>) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -139,6 +149,7 @@ pub fn enter_pip_window(app: &AppHandle, aspect_ratio: Option<f64>) {
     let _ = app.emit("freeflix://pip-mode", true);
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn set_pip_aspect_ratio(app: &AppHandle, aspect_ratio: f64) {
     if !aspect_ratio.is_finite() || aspect_ratio < 0.5 || aspect_ratio > 3.0 {
         return;
@@ -212,6 +223,7 @@ pub fn set_pip_aspect_ratio(app: &AppHandle, aspect_ratio: f64) {
     let _ = win.set_size(tauri::PhysicalSize::new(target_w, target_h));
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn exit_pip_and_restore(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -262,6 +274,7 @@ pub fn exit_pip_and_restore(app: &AppHandle) {
     let _ = app.emit("freeflix://pip-mode", false);
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn hide_to_tray_window(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -285,6 +298,32 @@ pub fn get_pip_mode_flag(app: &AppHandle) -> bool {
         .and_then(|s| s.inner.lock().ok().map(|g| g.is_pip))
         .unwrap_or(false)
 }
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn enter_pip_window(app: &AppHandle, _aspect_ratio: Option<f64>) {
+    if let Some(mode_state) = app.try_state::<WindowModeState>() {
+        if let Ok(mut guard) = mode_state.inner.lock() {
+            guard.is_pip = true;
+        }
+    }
+    let _ = app.emit("freeflix://pip-mode", true);
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn set_pip_aspect_ratio(_app: &AppHandle, _aspect_ratio: f64) {}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn exit_pip_and_restore(app: &AppHandle) {
+    if let Some(mode_state) = app.try_state::<WindowModeState>() {
+        if let Ok(mut guard) = mode_state.inner.lock() {
+            guard.is_pip = false;
+        }
+    }
+    let _ = app.emit("freeflix://pip-mode", false);
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn hide_to_tray_window(_app: &AppHandle) {}
 
 fn is_allowed_navigation(url: &tauri::Url) -> bool {
     if adblock::is_blocked_url(url.as_str()) && url.scheme().starts_with("http") {
@@ -979,14 +1018,17 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
 })();
 "#;
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tracing_subscriber::fmt()
+    let _ = tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
-        .init();
+        .try_init();
 
+    let doh = DohResolver::new(true);
     let http = Client::builder()
+        .dns_resolver(Arc::new(doh.clone()))
         .pool_max_idle_per_host(16)
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_keepalive(Duration::from_secs(60))
@@ -994,12 +1036,17 @@ pub fn run() {
         .build()
         .expect("Failed to initialize reqwest HTTP client");
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             exit_pip_and_restore(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
         .setup(move |app| {
             let app_data_dir = app
                 .path()
@@ -1007,6 +1054,15 @@ pub fn run() {
                 .expect("Failed to resolve OS app data directory");
             let db_path = app_data_dir.join("freeflix.db");
             let db = Database::open(&db_path).expect("Failed to open SQLite database");
+
+            let doh_enabled = db
+                .get_setting("doh_enabled")
+                .ok()
+                .flatten()
+                .map(|v| v != "false")
+                .unwrap_or(true);
+            doh.set_enabled(doh_enabled);
+
             let caches = AppCaches::new();
             let tmdb = TmdbClient::new(http.clone(), db.clone(), caches.clone());
             let intro = IntroClient::new(http.clone(), caches.clone());
@@ -1037,186 +1093,206 @@ pub fn run() {
                 proxy,
                 providers,
                 http,
+                doh: doh.clone(),
             });
 
-            // System Tray icon & menu
-            let restore_item =
-                MenuItemBuilder::with_id("restore", "Restore FreeFlix").build(app)?;
-            let pip_item =
-                MenuItemBuilder::with_id("toggle_pip", "Toggle Mini PiP (Alt+Shift+Z)").build(app)?;
-            let hide_item = MenuItemBuilder::with_id("hide_tray", "Hide to Tray").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "Quit FreeFlix").build(app)?;
-            let tray_menu = MenuBuilder::new(app)
-                .items(&[&restore_item, &pip_item, &hide_item, &quit_item])
-                .build()?;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                // System Tray icon & menu
+                let restore_item =
+                    MenuItemBuilder::with_id("restore", "Restore FreeFlix").build(app)?;
+                let pip_item =
+                    MenuItemBuilder::with_id("toggle_pip", "Toggle Mini PiP (Alt+Shift+Z)").build(app)?;
+                let hide_item = MenuItemBuilder::with_id("hide_tray", "Hide to Tray").build(app)?;
+                let quit_item = MenuItemBuilder::with_id("quit", "Quit FreeFlix").build(app)?;
+                let tray_menu = MenuBuilder::new(app)
+                    .items(&[&restore_item, &pip_item, &hide_item, &quit_item])
+                    .build()?;
 
-            let mut tray_builder = TrayIconBuilder::new()
-                .menu(&tray_menu)
-                .tooltip("FreeFlix")
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "restore" => exit_pip_and_restore(app),
-                    "toggle_pip" => {
-                        if get_pip_mode_flag(app) {
-                            exit_pip_and_restore(app);
-                        } else {
-                            let _ = app.emit("freeflix://toggle-pip-shortcut", ());
+                let mut tray_builder = TrayIconBuilder::new()
+                    .menu(&tray_menu)
+                    .tooltip("FreeFlix")
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id().as_ref() {
+                        "restore" => exit_pip_and_restore(app),
+                        "toggle_pip" => {
+                            if get_pip_mode_flag(app) {
+                                exit_pip_and_restore(app);
+                            } else {
+                                let _ = app.emit("freeflix://toggle-pip-shortcut", ());
+                            }
                         }
-                    }
-                    "hide_tray" => hide_to_tray_window(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    }
-                    | TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    } = event
-                    {
-                        exit_pip_and_restore(tray.app_handle());
-                    }
-                });
-
-            if let Some(icon) = app.default_window_icon().cloned() {
-                tray_builder = tray_builder.icon(icon);
-            }
-            let _tray = tray_builder.build(app)?;
-
-            // Global Hotkey: Alt+Shift+Z toggles Mini PiP + Tray Mode system-wide
-            if let Err(err) =
-                app.global_shortcut()
-                    .on_shortcut("Alt+Shift+Z", |app, _shortcut, event| {
-                        if event.state() != ShortcutState::Pressed {
-                            return;
+                        "hide_tray" => hide_to_tray_window(app),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
                         }
-                        let (is_pip, is_hidden, debounced) =
-                            if let Some(mode) = app.try_state::<WindowModeState>() {
-                                if let Ok(guard) = mode.inner.lock() {
-                                    let too_soon = guard
-                                        .last_toggle
-                                        .map(|t| t.elapsed() < Duration::from_millis(280))
-                                        .unwrap_or(false);
-                                    (guard.is_pip, guard.is_hidden_to_tray, too_soon)
+                        | TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        } = event
+                        {
+                            exit_pip_and_restore(tray.app_handle());
+                        }
+                    });
+
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    tray_builder = tray_builder.icon(icon);
+                }
+                let _tray = tray_builder.build(app)?;
+
+                // Global Hotkey: Alt+Shift+Z toggles Mini PiP + Tray Mode system-wide
+                if let Err(err) =
+                    app.global_shortcut()
+                        .on_shortcut("Alt+Shift+Z", |app, _shortcut, event| {
+                            if event.state() != ShortcutState::Pressed {
+                                return;
+                            }
+                            let (is_pip, is_hidden, debounced) =
+                                if let Some(mode) = app.try_state::<WindowModeState>() {
+                                    if let Ok(guard) = mode.inner.lock() {
+                                        let too_soon = guard
+                                            .last_toggle
+                                            .map(|t| t.elapsed() < Duration::from_millis(280))
+                                            .unwrap_or(false);
+                                        (guard.is_pip, guard.is_hidden_to_tray, too_soon)
+                                    } else {
+                                        (false, false, false)
+                                    }
                                 } else {
                                     (false, false, false)
-                                }
+                                };
+                            if debounced {
+                                return;
+                            }
+                            if is_pip || is_hidden {
+                                exit_pip_and_restore(app);
                             } else {
-                                (false, false, false)
-                            };
-                        if debounced {
+                                let _ = app.emit("freeflix://toggle-pip-shortcut", ());
+                            }
+                        })
+                {
+                    tracing::warn!("Could not register global shortcut Alt+Shift+Z: {}", err);
+                }
+
+                let main_win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("FreeFlix")
+                    .inner_size(1400.0, 860.0)
+                    .min_inner_size(1024.0, 640.0)
+                    .visible(true)
+                    .focused(true)
+                    .background_color(tauri::window::Color(11, 11, 15, 255))
+                    .additional_browser_args("--autoplay-policy=no-user-gesture-required")
+                    .initialization_script_for_all_frames(PLAYER_BRIDGE_SCRIPT)
+                    .on_navigation(|url| {
+                        let allowed = is_allowed_navigation(url);
+                        if !allowed {
+                            tracing::warn!("Blocked external WebView navigation: {}", url);
+                        }
+                        allowed
+                    })
+                    .on_new_window(|url, _features| {
+                        tracing::warn!("Blocked window.open / popup attempt: {}", url);
+                        NewWindowResponse::Deny
+                    })
+                    .build()?;
+
+                let _ = main_win.unminimize();
+                let _ = main_win.show();
+                let _ = main_win.set_focus();
+
+                let app_handle_for_events = app.handle().clone();
+                let win_for_resize = main_win.clone();
+                main_win.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        if get_pip_mode_flag(&app_handle_for_events) {
+                            api.prevent_close();
+                            exit_pip_and_restore(&app_handle_for_events);
+                        }
+                    }
+                    WindowEvent::Resized(new_size) => {
+                        if new_size.width == 0 || new_size.height == 0 {
                             return;
                         }
-                        if is_pip || is_hidden {
-                            exit_pip_and_restore(app);
-                        } else {
-                            let _ = app.emit("freeflix://toggle-pip-shortcut", ());
-                        }
-                    })
-            {
-                tracing::warn!("Could not register global shortcut Alt+Shift+Z: {}", err);
-            }
-
-            let main_win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("FreeFlix")
-                .inner_size(1400.0, 860.0)
-                .min_inner_size(1024.0, 640.0)
-                .visible(true)
-                .focused(true)
-                .background_color(tauri::window::Color(11, 11, 15, 255))
-                .additional_browser_args("--autoplay-policy=no-user-gesture-required")
-                .initialization_script_for_all_frames(PLAYER_BRIDGE_SCRIPT)
-                .on_navigation(|url| {
-                    let allowed = is_allowed_navigation(url);
-                    if !allowed {
-                        tracing::warn!("Blocked external WebView navigation: {}", url);
-                    }
-                    allowed
-                })
-                .on_new_window(|url, _features| {
-                    tracing::warn!("Blocked window.open / popup attempt: {}", url);
-                    NewWindowResponse::Deny
-                })
-                .build()?;
-
-            let _ = main_win.unminimize();
-            let _ = main_win.show();
-            let _ = main_win.set_focus();
-
-            let app_handle_for_events = app.handle().clone();
-            let win_for_resize = main_win.clone();
-            main_win.on_window_event(move |event| match event {
-                WindowEvent::CloseRequested { api, .. } => {
-                    if get_pip_mode_flag(&app_handle_for_events) {
-                        api.prevent_close();
-                        exit_pip_and_restore(&app_handle_for_events);
-                    }
-                }
-                WindowEvent::Resized(new_size) => {
-                    if new_size.width == 0 || new_size.height == 0 {
-                        return;
-                    }
-                    let resize_target: Option<tauri::PhysicalSize<u32>> =
-                        if let Some(mode_state) = app_handle_for_events.try_state::<WindowModeState>()
-                        {
-                            if let Ok(mut guard) = mode_state.inner.lock() {
-                                if !guard.is_pip {
-                                    None
-                                } else if guard
-                                    .last_programmatic_resize
-                                    .map(|t| t.elapsed() < Duration::from_millis(90))
-                                    .unwrap_or(false)
-                                {
-                                    guard.last_pip_size = Some(*new_size);
-                                    None
-                                } else {
-                                    let ratio = guard.pip_aspect.unwrap_or(16.0 / 9.0);
-                                    let prev = guard.last_pip_size.unwrap_or(*new_size);
-                                    let (target_w, target_h) = if new_size.width == prev.width
-                                        && new_size.height != prev.height
-                                    {
-                                        let h = new_size.height.clamp(130, 960);
-                                        let w = ((h as f64) * ratio).round().clamp(240.0, 1600.0)
-                                            as u32;
-                                        (w, h)
-                                    } else {
-                                        let w = new_size.width.clamp(240, 1600);
-                                        let h = ((w as f64) / ratio).round().clamp(130.0, 960.0)
-                                            as u32;
-                                        (w, h)
-                                    };
-                                    if (new_size.width as i32 - target_w as i32).abs() <= 2
-                                        && (new_size.height as i32 - target_h as i32).abs() <= 2
+                        let resize_target: Option<tauri::PhysicalSize<u32>> =
+                            if let Some(mode_state) = app_handle_for_events.try_state::<WindowModeState>()
+                            {
+                                if let Ok(mut guard) = mode_state.inner.lock() {
+                                    if !guard.is_pip {
+                                        None
+                                    } else if guard
+                                        .last_programmatic_resize
+                                        .map(|t| t.elapsed() < Duration::from_millis(90))
+                                        .unwrap_or(false)
                                     {
                                         guard.last_pip_size = Some(*new_size);
                                         None
                                     } else {
-                                        let target = tauri::PhysicalSize::new(target_w, target_h);
-                                        guard.last_pip_size = Some(target);
-                                        guard.last_programmatic_resize = Some(Instant::now());
-                                        Some(target)
+                                        let ratio = guard.pip_aspect.unwrap_or(16.0 / 9.0);
+                                        let prev = guard.last_pip_size.unwrap_or(*new_size);
+                                        let (target_w, target_h) = if new_size.width == prev.width
+                                            && new_size.height != prev.height
+                                        {
+                                            let h = new_size.height.clamp(130, 960);
+                                            let w = ((h as f64) * ratio).round().clamp(240.0, 1600.0)
+                                                as u32;
+                                            (w, h)
+                                        } else {
+                                            let w = new_size.width.clamp(240, 1600);
+                                            let h = ((w as f64) / ratio).round().clamp(130.0, 960.0)
+                                                as u32;
+                                            (w, h)
+                                        };
+                                        if (new_size.width as i32 - target_w as i32).abs() <= 2
+                                            && (new_size.height as i32 - target_h as i32).abs() <= 2
+                                        {
+                                            guard.last_pip_size = Some(*new_size);
+                                            None
+                                        } else {
+                                            let target = tauri::PhysicalSize::new(target_w, target_h);
+                                            guard.last_pip_size = Some(target);
+                                            guard.last_programmatic_resize = Some(Instant::now());
+                                            Some(target)
+                                        }
                                     }
+                                } else {
+                                    None
                                 }
                             } else {
                                 None
-                            }
-                        } else {
-                            None
-                        };
+                            };
 
-                    if let Some(target) = resize_target {
-                        let _ = win_for_resize.set_size(target);
+                        if let Some(target) = resize_target {
+                            let _ = win_for_resize.set_size(target);
+                        }
                     }
-                }
-                _ => {}
-            });
+                    _ => {}
+                });
 
-            #[cfg(target_os = "windows")]
-            install_webview2_adblock(&main_win, adblock);
+                #[cfg(target_os = "windows")]
+                install_webview2_adblock(&main_win, adblock);
+            }
+
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            {
+                let _ = adblock;
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .background_color(tauri::window::Color(11, 11, 15, 255))
+                    .initialization_script_for_all_frames(PLAYER_BRIDGE_SCRIPT)
+                    .on_navigation(|url| {
+                        let allowed = is_allowed_navigation(url);
+                        if !allowed {
+                            tracing::warn!("Blocked external WebView navigation: {}", url);
+                        }
+                        allowed
+                    })
+                    .build()?;
+            }
 
             Ok(())
         })

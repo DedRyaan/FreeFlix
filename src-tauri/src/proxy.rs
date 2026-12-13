@@ -209,6 +209,12 @@ impl ProxyState {
         build_proxy_url_for_port(self.port, target_url, headers)
     }
 
+    pub fn build_tunnel_url(&self, target_url: &str) -> String {
+        let mut url = Url::parse(&format!("http://127.0.0.1:{}/tunnel", self.port)).unwrap();
+        url.query_pairs_mut().append_pair("url", target_url);
+        url.to_string()
+    }
+
     pub fn stats(&self) -> (usize, usize, usize) {
         let (count, bytes) = self.buffer.lock().map(|b| b.stats()).unwrap_or((0, 0));
         let max = self.max_bytes.load(Ordering::Relaxed);
@@ -261,6 +267,7 @@ pub async fn start_proxy_server(
     let app = Router::new()
         .route("/health", get(health_handler))
         .route("/proxy", get(proxy_handler))
+        .route("/tunnel", get(tunnel_handler))
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
 
@@ -440,6 +447,66 @@ async fn proxy_handler(
 
     spawn_lookahead_prefetch(state, target_url, custom_headers);
     build_bytes_response(StatusCode::OK, bytes, &content_type, false)
+}
+
+async fn tunnel_handler(
+    State(state): State<ProxyState>,
+    Query(query): Query<ProxyQuery>,
+) -> Response {
+    let target_url = query.url.trim().to_string();
+    if is_blocked_url(&target_url) {
+        return (StatusCode::FORBIDDEN, "Blocked by FreeFlix AdFilter").into_response();
+    }
+
+    let resp = match state
+        .http
+        .get(&target_url)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            return (StatusCode::BAD_GATEWAY, format!("Tunnel error: {err}")).into_response()
+        }
+    };
+
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
+    let final_url = resp.url().clone();
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("text/html; charset=utf-8")
+        .to_string();
+
+    if content_type.to_ascii_lowercase().contains("text/html") {
+        let mut html = resp.text().await.unwrap_or_default();
+        let base_href = format!(
+            "{}://{}/",
+            final_url.scheme(),
+            final_url.host_str().unwrap_or_default()
+        );
+        let base_tag = format!("<base href=\"{base_href}\">");
+        if let Some(pos) = html.to_ascii_lowercase().find("<head>") {
+            let insert_at = pos + 6;
+            html.insert_str(insert_at, &base_tag);
+        } else {
+            html = format!("{base_tag}{html}");
+        }
+        return Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, &content_type)
+            .body(Body::from(html))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+
+    let bytes = resp.bytes().await.unwrap_or_default();
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, &content_type)
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 fn build_bytes_response(

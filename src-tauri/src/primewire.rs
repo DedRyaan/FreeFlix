@@ -7,7 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::cache::AppCaches;
 use crate::error::{AppError, AppResult};
 
-const PRIMEWIRE_BASE: &str = "https://primewire.mov";
+const PRIMEWIRE_MIRRORS: &[&str] = &[
+    "https://primewire.mov",
+    "https://primewire.tf",
+    "https://primewire.li",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,7 +64,17 @@ impl PrimeWireClient {
     }
 
     pub async fn get_catalog(&self) -> AppResult<PrimeWireCatalog> {
-        self.get_catalog_from_base(PRIMEWIRE_BASE).await
+        let mut last_err = AppError::NotFound("Could not load PrimeWire catalog".into());
+        for base in PRIMEWIRE_MIRRORS {
+            match self.get_catalog_from_base(base).await {
+                Ok(cat) => return Ok(cat),
+                Err(err) => {
+                    tracing::debug!("PrimeWire catalog mirror {base} failed: {err}");
+                    last_err = err;
+                }
+            }
+        }
+        Err(last_err)
     }
 
     pub async fn get_catalog_from_base(&self, base_url: &str) -> AppResult<PrimeWireCatalog> {
@@ -105,8 +119,17 @@ impl PrimeWireClient {
     }
 
     pub async fn get_details(&self, s_id: u64, media_type: &str) -> AppResult<PrimeWireDetails> {
-        self.get_details_from_base(PRIMEWIRE_BASE, s_id, media_type)
-            .await
+        let mut last_err = AppError::NotFound(format!("PrimeWire item {s_id} unavailable"));
+        for base in PRIMEWIRE_MIRRORS {
+            match self.get_details_from_base(base, s_id, media_type).await {
+                Ok(details) => return Ok(details),
+                Err(err) => {
+                    tracing::debug!("PrimeWire details mirror {base} failed: {err}");
+                    last_err = err;
+                }
+            }
+        }
+        Err(last_err)
     }
 
     pub async fn get_details_from_base(

@@ -19,6 +19,31 @@ const DEFAULT_VIDSRC_DOMAIN: &str = "https://vidsrc.sh";
 const DEFAULT_VIDCORE_DOMAIN: &str = "https://vidcore.org";
 const DEFAULT_VIDLINK_DOMAIN: &str = "https://vidlink.pro";
 
+const PRIMEWIRE_MIRRORS: &[&str] = &[
+    "https://primewire.mov",
+    "https://primewire.tf",
+    "https://primewire.li",
+];
+const VIDFAST_MIRRORS: &[&str] = &[
+    "https://vidfast.pro",
+    "https://vidfast.in",
+    "https://vidfast.net",
+];
+const VIDLINK_MIRRORS: &[&str] = &[
+    "https://vidlink.pro",
+    "https://vidlink.cc",
+];
+const VIDSRC_MIRRORS: &[&str] = &[
+    "https://vidsrc.sh",
+    "https://vidsrc.cc",
+    "https://vidsrc.xyz",
+    "https://vidsrc.me",
+];
+const VIDCORE_MIRRORS: &[&str] = &[
+    "https://vidcore.org",
+    "https://vidcore.net",
+];
+
 #[derive(Debug, Error)]
 pub enum ProviderError {
     #[error("Provider '{0}' is not configured")]
@@ -48,6 +73,8 @@ pub struct SubtitleTrack {
 pub struct StreamSource {
     pub url: String,
     pub proxied_url: String,
+    #[serde(default)]
+    pub tunnel_url: String,
     pub quality: String,
     pub is_hls: bool,
     /// "hls" | "mp4" | "embed"
@@ -104,8 +131,8 @@ impl PrimeWireProvider {
         Self { http, db }
     }
 
-    fn base_domain(&self) -> String {
-        resolve_domain(&self.db, "primewire_domain", DEFAULT_PRIMEWIRE_DOMAIN)
+    fn candidate_domains(&self) -> Vec<String> {
+        resolve_candidate_domains(&self.db, "primewire_domain", DEFAULT_PRIMEWIRE_DOMAIN, PRIMEWIRE_MIRRORS)
     }
 
     async fn query_api(
@@ -113,62 +140,81 @@ impl PrimeWireProvider {
         api_query: &str,
         embed_path: &str,
     ) -> Result<Vec<StreamSource>, ProviderError> {
-        let base = self.base_domain();
-        let api_url = format!("{base}/api/v1/s?{api_query}");
-        let start = Instant::now();
+        let mut last_err = ProviderError::NotFound;
 
-        let resp = self
-            .http
-            .get(&api_url)
-            .timeout(Duration::from_secs(7))
-            .send()
-            .await?;
+        for base in self.candidate_domains() {
+            let api_url = format!("{base}/api/v1/s?{api_query}");
+            let start = Instant::now();
 
-        if !resp.status().is_success() {
-            return Err(ProviderError::NotFound);
-        }
+            let resp = match self.http.get(&api_url).timeout(Duration::from_secs(6)).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::debug!("PrimeWire mirror {base} unreachable: {e}");
+                    last_err = ProviderError::Network(e);
+                    continue;
+                }
+            };
 
-        let json: serde_json::Value = resp.json().await?;
-        let servers = json
-            .get("servers")
-            .and_then(|v| v.as_array())
-            .ok_or(ProviderError::NotFound)?;
+            let status = resp.status().as_u16();
+            if status == 404 {
+                return Err(ProviderError::NotFound);
+            }
+            if status == 403 || status == 451 || status >= 500 || !resp.status().is_success() {
+                tracing::debug!("PrimeWire mirror {base} returned HTTP {status}, trying next mirror");
+                last_err = ProviderError::Other(format!("PrimeWire HTTP {status}"));
+                continue;
+            }
 
-        if servers.is_empty() {
-            return Err(ProviderError::NotFound);
-        }
+            let json: serde_json::Value = match resp.json().await {
+                Ok(j) => j,
+                Err(e) => {
+                    last_err = ProviderError::Network(e);
+                    continue;
+                }
+            };
+            let Some(servers) = json.get("servers").and_then(|v| v.as_array()) else {
+                return Err(ProviderError::NotFound);
+            };
 
-        // Detect best reported quality from PrimeWire's server list
-        let mut best_quality = "1080p".to_string();
-        for s in servers {
-            if let Some(q) = s.get("quality").and_then(|v| v.as_str()) {
-                let ql = q.to_ascii_lowercase();
-                if ql.contains("2160") || ql.contains("4k") {
-                    best_quality = "2160p".into();
-                    break;
-                } else if ql.contains("1080") {
-                    best_quality = "1080p".into();
-                } else if ql.contains("720") && best_quality != "1080p" {
-                    best_quality = "720p".into();
+            if servers.is_empty() {
+                return Err(ProviderError::NotFound);
+            }
+
+            // Detect best reported quality from PrimeWire's server list
+            let mut best_quality = "1080p".to_string();
+            for s in servers {
+                if let Some(q) = s.get("quality").and_then(|v| v.as_str()) {
+                    let ql = q.to_ascii_lowercase();
+                    if ql.contains("2160") || ql.contains("4k") {
+                        best_quality = "2160p".into();
+                        break;
+                    } else if ql.contains("1080") {
+                        best_quality = "1080p".into();
+                    } else if ql.contains("720") && best_quality != "1080p" {
+                        best_quality = "720p".into();
+                    }
                 }
             }
+
+            let latency_ms = start.elapsed().as_millis() as u64;
+            let embed_url = format!("{base}{embed_path}");
+
+            return Ok(vec![StreamSource {
+                url: embed_url.clone(),
+                proxied_url: embed_url.clone(),
+                tunnel_url: String::new(),
+                quality: best_quality,
+                is_hls: false,
+                source_type: "embed".into(),
+                headers: HashMap::new(),
+                subtitles: vec![],
+                provider_name: self.name().to_string(),
+                latency_ms,
+                score: 0,
+            }]);
         }
 
-        let latency_ms = start.elapsed().as_millis() as u64;
-        let embed_url = format!("{base}{embed_path}");
-
-        Ok(vec![StreamSource {
-            url: embed_url.clone(),
-            proxied_url: embed_url,
-            quality: best_quality,
-            is_hls: false,
-            source_type: "embed".into(),
-            headers: HashMap::new(),
-            subtitles: vec![],
-            provider_name: self.name().to_string(),
-            latency_ms,
-            score: 0,
-        }])
+        Err(last_err)
     }
 }
 
@@ -211,48 +257,18 @@ impl VidFastProvider {
         Self { http, db }
     }
 
-    fn base_domain(&self) -> String {
-        resolve_domain(&self.db, "vidfast_domain", DEFAULT_VIDFAST_DOMAIN)
+    fn candidate_domains(&self) -> Vec<String> {
+        resolve_candidate_domains(&self.db, "vidfast_domain", DEFAULT_VIDFAST_DOMAIN, VIDFAST_MIRRORS)
     }
 
     async fn check_embed(&self, embed_path: &str) -> Result<Vec<StreamSource>, ProviderError> {
-        let base = self.base_domain();
-        let embed_url = format!("{base}{embed_path}");
-        let start = Instant::now();
-
-        let resp = self
-            .http
-            .get(&embed_url)
-            .timeout(Duration::from_secs(7))
-            .send()
-            .await?;
-
-        let status = resp.status().as_u16();
-        if status == 404 {
-            return Err(ProviderError::NotFound);
-        }
-        if !resp.status().is_success() {
-            return Err(ProviderError::Other(format!("VidFast HTTP {status}")));
-        }
-
-        let body = resp.text().await.unwrap_or_default();
-        if is_soft_error_body(status, &body) {
-            return Err(ProviderError::NotFound);
-        }
-
-        let latency_ms = start.elapsed().as_millis() as u64;
-        Ok(vec![StreamSource {
-            url: embed_url.clone(),
-            proxied_url: embed_url,
-            quality: "1080p".into(),
-            is_hls: false,
-            source_type: "embed".into(),
-            headers: HashMap::new(),
-            subtitles: vec![],
-            provider_name: self.name().to_string(),
-            latency_ms,
-            score: 0,
-        }])
+        check_embed_across_mirrors(
+            &self.http,
+            self.name(),
+            &self.candidate_domains(),
+            embed_path,
+        )
+        .await
     }
 }
 
@@ -288,48 +304,18 @@ impl VidLinkProvider {
         Self { http, db }
     }
 
-    fn base_domain(&self) -> String {
-        resolve_domain(&self.db, "vidlink_domain", DEFAULT_VIDLINK_DOMAIN)
+    fn candidate_domains(&self) -> Vec<String> {
+        resolve_candidate_domains(&self.db, "vidlink_domain", DEFAULT_VIDLINK_DOMAIN, VIDLINK_MIRRORS)
     }
 
     async fn check_embed(&self, embed_path: &str) -> Result<Vec<StreamSource>, ProviderError> {
-        let base = self.base_domain();
-        let embed_url = format!("{base}{embed_path}");
-        let start = Instant::now();
-
-        let resp = self
-            .http
-            .get(&embed_url)
-            .timeout(Duration::from_secs(7))
-            .send()
-            .await?;
-
-        let status = resp.status().as_u16();
-        if status == 404 {
-            return Err(ProviderError::NotFound);
-        }
-        if !resp.status().is_success() {
-            return Err(ProviderError::Other(format!("VidLink HTTP {status}")));
-        }
-
-        let body = resp.text().await.unwrap_or_default();
-        if is_soft_error_body(status, &body) {
-            return Err(ProviderError::NotFound);
-        }
-
-        let latency_ms = start.elapsed().as_millis() as u64;
-        Ok(vec![StreamSource {
-            url: embed_url.clone(),
-            proxied_url: embed_url,
-            quality: "1080p".into(),
-            is_hls: false,
-            source_type: "embed".into(),
-            headers: HashMap::new(),
-            subtitles: vec![],
-            provider_name: self.name().to_string(),
-            latency_ms,
-            score: 0,
-        }])
+        check_embed_across_mirrors(
+            &self.http,
+            self.name(),
+            &self.candidate_domains(),
+            embed_path,
+        )
+        .await
     }
 }
 
@@ -365,8 +351,8 @@ impl VidSrcProvider {
         Self { http, db }
     }
 
-    fn base_domain(&self) -> String {
-        resolve_domain(&self.db, "vidsrc_domain", DEFAULT_VIDSRC_DOMAIN)
+    fn candidate_domains(&self) -> Vec<String> {
+        resolve_candidate_domains(&self.db, "vidsrc_domain", DEFAULT_VIDSRC_DOMAIN, VIDSRC_MIRRORS)
     }
 
     async fn query_info(
@@ -374,54 +360,67 @@ impl VidSrcProvider {
         info_path: &str,
         fallback_embed_path: &str,
     ) -> Result<Vec<StreamSource>, ProviderError> {
-        let base = self.base_domain();
-        let info_url = format!("{base}{info_path}");
-        let start = Instant::now();
+        let mut last_err = ProviderError::NotFound;
 
-        let resp = self
-            .http
-            .get(&info_url)
-            .timeout(Duration::from_secs(7))
-            .send()
-            .await?;
+        for base in self.candidate_domains() {
+            let info_url = format!("{base}{info_path}");
+            let start = Instant::now();
 
-        if resp.status().as_u16() == 404 {
-            return Err(ProviderError::NotFound);
+            let resp = match self.http.get(&info_url).timeout(Duration::from_secs(6)).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::debug!("VidSrc mirror {base} unreachable: {e}");
+                    last_err = ProviderError::Network(e);
+                    continue;
+                }
+            };
+
+            let status = resp.status().as_u16();
+            if status == 404 {
+                return Err(ProviderError::NotFound);
+            }
+            if status == 403 || status == 451 || status >= 500 || !resp.status().is_success() {
+                last_err = ProviderError::Other(format!("VidSrc info HTTP {status}"));
+                continue;
+            }
+
+            let json: serde_json::Value = match resp.json().await {
+                Ok(j) => j,
+                Err(e) => {
+                    last_err = ProviderError::Network(e);
+                    continue;
+                }
+            };
+            if json.get("status_code").and_then(|v| v.as_u64()) == Some(404) {
+                return Err(ProviderError::NotFound);
+            }
+
+            let quality = json
+                .get("quality")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("1080p")
+                .to_string();
+
+            let latency_ms = start.elapsed().as_millis() as u64;
+            let embed_url = format!("{base}{fallback_embed_path}");
+
+            return Ok(vec![StreamSource {
+                url: embed_url.clone(),
+                proxied_url: embed_url.clone(),
+                tunnel_url: String::new(),
+                quality,
+                is_hls: false,
+                source_type: "embed".into(),
+                headers: HashMap::new(),
+                subtitles: vec![],
+                provider_name: self.name().to_string(),
+                latency_ms,
+                score: 0,
+            }]);
         }
-        if !resp.status().is_success() {
-            return Err(ProviderError::Other(format!(
-                "VidSrc info HTTP {}",
-                resp.status().as_u16()
-            )));
-        }
 
-        let json: serde_json::Value = resp.json().await?;
-        if json.get("status_code").and_then(|v| v.as_u64()) == Some(404) {
-            return Err(ProviderError::NotFound);
-        }
-
-        let quality = json
-            .get("quality")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("1080p")
-            .to_string();
-
-        let latency_ms = start.elapsed().as_millis() as u64;
-        let embed_url = format!("{base}{fallback_embed_path}");
-
-        Ok(vec![StreamSource {
-            url: embed_url.clone(),
-            proxied_url: embed_url,
-            quality,
-            is_hls: false,
-            source_type: "embed".into(),
-            headers: HashMap::new(),
-            subtitles: vec![],
-            provider_name: self.name().to_string(),
-            latency_ms,
-            score: 0,
-        }])
+        Err(last_err)
     }
 }
 
@@ -464,48 +463,18 @@ impl VidCoreProvider {
         Self { http, db }
     }
 
-    fn base_domain(&self) -> String {
-        resolve_domain(&self.db, "vidcore_domain", DEFAULT_VIDCORE_DOMAIN)
+    fn candidate_domains(&self) -> Vec<String> {
+        resolve_candidate_domains(&self.db, "vidcore_domain", DEFAULT_VIDCORE_DOMAIN, VIDCORE_MIRRORS)
     }
 
     async fn check_embed(&self, embed_path: &str) -> Result<Vec<StreamSource>, ProviderError> {
-        let base = self.base_domain();
-        let embed_url = format!("{base}{embed_path}");
-        let start = Instant::now();
-
-        let resp = self
-            .http
-            .get(&embed_url)
-            .timeout(Duration::from_secs(7))
-            .send()
-            .await?;
-
-        let status = resp.status().as_u16();
-        if status == 404 {
-            return Err(ProviderError::NotFound);
-        }
-        if !resp.status().is_success() {
-            return Err(ProviderError::Other(format!("VidCore HTTP {status}")));
-        }
-
-        let body = resp.text().await.unwrap_or_default();
-        if is_soft_error_body(status, &body) {
-            return Err(ProviderError::NotFound);
-        }
-
-        let latency_ms = start.elapsed().as_millis() as u64;
-        Ok(vec![StreamSource {
-            url: embed_url.clone(),
-            proxied_url: embed_url,
-            quality: "1080p".into(),
-            is_hls: false,
-            source_type: "embed".into(),
-            headers: HashMap::new(),
-            subtitles: vec![],
-            provider_name: self.name().to_string(),
-            latency_ms,
-            score: 0,
-        }])
+        check_embed_across_mirrors(
+            &self.http,
+            self.name(),
+            &self.candidate_domains(),
+            embed_path,
+        )
+        .await
     }
 }
 
@@ -644,6 +613,7 @@ impl StremioAddonProvider {
             sources.push(StreamSource {
                 url: stream_url.to_string(),
                 proxied_url: String::new(),
+                tunnel_url: String::new(),
                 quality,
                 is_hls,
                 source_type: if is_hls { "hls".into() } else { "mp4".into() },
@@ -721,6 +691,7 @@ fn build_open_streams(tmdb_id: u64, season: u32, episode: u32) -> Vec<StreamSour
     vec![StreamSource {
         url: url.into(),
         proxied_url: String::new(),
+        tunnel_url: String::new(),
         quality: "1080p".into(),
         is_hls: true,
         source_type: "hls".into(),
@@ -742,6 +713,97 @@ fn resolve_domain(db: &Database, key: &str, default_domain: &str) -> String {
     } else {
         format!("https://{trimmed}")
     }
+}
+
+fn resolve_candidate_domains(
+    db: &Database,
+    key: &str,
+    default_domain: &str,
+    mirrors: &[&str],
+) -> Vec<String> {
+    let primary = resolve_domain(db, key, default_domain);
+    if primary.contains("127.0.0.1") || primary.contains("localhost") {
+        return vec![primary];
+    }
+    let mut list = vec![primary.clone()];
+    for &mirror in mirrors {
+        let m = mirror.trim_end_matches('/');
+        if !list.iter().any(|existing| existing.eq_ignore_ascii_case(m)) {
+            list.push(m.to_string());
+        }
+    }
+    list
+}
+
+fn is_isp_block_body(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    body.len() < 8192
+        && (lower.contains("site blocked")
+            || lower.contains("access to this website has been blocked")
+            || lower.contains("blocked by your isp")
+            || lower.contains("department of telecommunications")
+            || lower.contains("court order")
+            || lower.contains("1.1.1.1"))
+}
+
+async fn check_embed_across_mirrors(
+    http: &Client,
+    provider_name: &str,
+    candidates: &[String],
+    embed_path: &str,
+) -> Result<Vec<StreamSource>, ProviderError> {
+    let mut last_err = ProviderError::NotFound;
+
+    for base in candidates {
+        let embed_url = format!("{base}{embed_path}");
+        let start = Instant::now();
+
+        let resp = match http.get(&embed_url).timeout(Duration::from_secs(6)).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!("{provider_name} mirror {base} unreachable: {e}");
+                last_err = ProviderError::Network(e);
+                continue;
+            }
+        };
+
+        let status = resp.status().as_u16();
+        if status == 404 {
+            return Err(ProviderError::NotFound);
+        }
+        if status == 403 || status == 451 || status >= 500 || !resp.status().is_success() {
+            tracing::debug!("{provider_name} mirror {base} returned HTTP {status}, trying next mirror");
+            last_err = ProviderError::Other(format!("{provider_name} HTTP {status}"));
+            continue;
+        }
+
+        let body = resp.text().await.unwrap_or_default();
+        if is_isp_block_body(&body) {
+            tracing::debug!("{provider_name} mirror {base} returned ISP block page, trying next mirror");
+            last_err = ProviderError::Other(format!("{provider_name} ISP blocked"));
+            continue;
+        }
+        if is_soft_error_body(status, &body) {
+            return Err(ProviderError::NotFound);
+        }
+
+        let latency_ms = start.elapsed().as_millis() as u64;
+        return Ok(vec![StreamSource {
+            url: embed_url.clone(),
+            proxied_url: embed_url.clone(),
+            tunnel_url: String::new(),
+            quality: "1080p".into(),
+            is_hls: false,
+            source_type: "embed".into(),
+            headers: HashMap::new(),
+            subtitles: vec![],
+            provider_name: provider_name.to_string(),
+            latency_ms,
+            score: 0,
+        }]);
+    }
+
+    Err(last_err)
 }
 
 fn infer_quality(label: &str) -> String {
@@ -802,6 +864,7 @@ fn compute_source_score(src: &StreamSource) -> i32 {
 #[derive(Clone)]
 pub struct ProviderManager {
     providers: Arc<Vec<Arc<dyn StreamProvider>>>,
+    db: Option<Database>,
     caches: AppCaches,
     proxy: ProxyState,
     http: Client,
@@ -815,11 +878,17 @@ impl ProviderManager {
             Arc::new(VidFastProvider::new(http.clone(), db.clone())),
             Arc::new(VidLinkProvider::new(http.clone(), db.clone())),
             Arc::new(VidSrcProvider::new(http.clone(), db.clone())),
-            Arc::new(VidCoreProvider::new(http.clone(), db)),
+            Arc::new(VidCoreProvider::new(http.clone(), db.clone())),
             Arc::new(OpenAdaptiveHlsProvider),
         ];
 
-        Self::with_providers(providers, http, caches, proxy)
+        Self {
+            providers: Arc::new(providers),
+            db: Some(db),
+            caches,
+            proxy,
+            http,
+        }
     }
 
     pub fn with_providers(
@@ -830,6 +899,7 @@ impl ProviderManager {
     ) -> Self {
         Self {
             providers: Arc::new(providers),
+            db: None,
             caches,
             proxy,
             http,
@@ -949,11 +1019,25 @@ impl ProviderManager {
     }
 
     fn attach_proxy_urls(&self, mut sources: Vec<StreamSource>) -> Vec<StreamSource> {
+        let always_tunnel = self
+            .db
+            .as_ref()
+            .and_then(|db| db.get_setting("isp_tunnel_mode").ok().flatten())
+            .map(|v| v.eq_ignore_ascii_case("always"))
+            .unwrap_or(false);
+
         for src in &mut sources {
             if src.source_type == "embed" {
-                src.proxied_url = src.url.clone();
+                let tunnel = self.proxy.build_tunnel_url(&src.url);
+                src.tunnel_url = tunnel.clone();
+                src.proxied_url = if always_tunnel {
+                    tunnel
+                } else {
+                    src.url.clone()
+                };
             } else {
                 src.proxied_url = self.proxy.build_proxy_url(&src.url, &src.headers);
+                src.tunnel_url = src.proxied_url.clone();
             }
             for sub in &mut src.subtitles {
                 sub.proxied_url = self.proxy.build_proxy_url(&sub.url, &src.headers);
