@@ -1,0 +1,2707 @@
+import Hls from "hls.js";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Captions,
+  Check,
+  FastForward,
+  Gauge,
+  Globe,
+  ListVideo,
+  Loader2,
+  Maximize,
+  Maximize2,
+  Minimize,
+  Monitor,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Server,
+  Settings2,
+  SkipForward,
+  Undo2,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, tmdbImageUrl } from "../lib/tauri";
+import { useAppStore } from "../store/useAppStore";
+import type { EpisodeInfo, SeasonSummary, WatchProgress } from "../types/media";
+
+function formatTime(secs: number): string {
+  if (!Number.isFinite(secs) || secs < 0) return "0:00";
+  const total = Math.floor(secs);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+interface QualityOption {
+  index: number;
+  label: string;
+  height: number;
+}
+
+interface TrackOption {
+  index: number;
+  label: string;
+  lang: string;
+}
+
+const LANGUAGE_OPTIONS = [
+  { code: "en", label: "English" },
+  { code: "es", label: "Spanish" },
+  { code: "fr", label: "French" },
+  { code: "de", label: "German" },
+  { code: "it", label: "Italian" },
+  { code: "pt", label: "Portuguese" },
+  { code: "ja", label: "Japanese" },
+  { code: "ko", label: "Korean" },
+  { code: "hi", label: "Hindi" },
+  { code: "ar", label: "Arabic" },
+  { code: "off", label: "Subtitles Off" },
+];
+
+export function VideoPlayerModal() {
+  const {
+    playerSession,
+    resolvedSources,
+    activeSourceIndex,
+    resolvingStream,
+    streamError,
+    settings,
+    isPipMode,
+    closePlayer,
+    startPlayback,
+    setActiveSourceIndex,
+    setStreamResolutionResult,
+    setResolvingStream,
+    saveSettings,
+  } = useAppStore();
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const seekTimestampRef = useRef<number>(0);
+  const videoAspectRef = useRef<number | undefined>(undefined);
+  const embedResumePendingRef = useRef<boolean>(false);
+  const embedAutoplayPendingRef = useRef<boolean>(false);
+  const embedProgressRef = useRef<{ position: number; duration: number }>({
+    position: 0,
+    duration: 0,
+  });
+  const lastEmbedSaveAtRef = useRef<number>(0);
+
+  const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(true);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+
+  const [qualities, setQualities] = useState<QualityOption[]>([]);
+  const [selectedQuality, setSelectedQuality] = useState<number>(-1);
+  const [audioTracks, setAudioTracks] = useState<TrackOption[]>([]);
+  const [selectedAudio, setSelectedAudio] = useState<number>(0);
+  const [subtitleTracks, setSubtitleTracks] = useState<TrackOption[]>([]);
+  const [selectedSubtitle, setSelectedSubtitle] = useState<number>(-1);
+  const [subtitleSize, setSubtitleSize] = useState<"sm" | "md" | "lg">("md");
+  const [subtitleDelay, setSubtitleDelay] = useState<number>(0);
+  const [activeCueText, setActiveCueText] = useState<string>("");
+
+  const [embedLang, setEmbedLang] = useState<string>("en");
+  const [embedReloadKey, setEmbedReloadKey] = useState<number>(0);
+
+  const [autoSkipIntro, setAutoSkipIntro] = useState<boolean>(true);
+  const [introWindow, setIntroWindow] = useState<{ start: number; end: number }>({
+    start: 2,
+    end: 85,
+  });
+  const [creditsStartSecs, setCreditsStartSecs] = useState<number | null>(null);
+  const [introSourceLabel, setIntroSourceLabel] = useState<string>("Default");
+  const [segmentsLoaded, setSegmentsLoaded] = useState<boolean>(false);
+  const [introSkipped, setIntroSkipped] = useState<boolean>(false);
+  const [introToast, setIntroToast] = useState<{ prevPos: number; targetPos: number } | null>(
+    null
+  );
+
+  const [openMenu, setOpenMenu] = useState<
+    "quality" | "subtitles" | "speed" | "servers" | "language" | "episodes" | null
+  >(null);
+  const [cleanEmbedHud, setCleanEmbedHud] = useState<boolean>(true);
+  const [embedStreamStarted, setEmbedStreamStarted] = useState<boolean>(false);
+  const [seasonsList, setSeasonsList] = useState<SeasonSummary[]>([]);
+  const [drawerSeason, setDrawerSeason] = useState<number>(1);
+  const [drawerEpisodes, setDrawerEpisodes] = useState<EpisodeInfo[]>([]);
+  const [loadingEpisodes, setLoadingEpisodes] = useState<boolean>(false);
+  const [showProgressMap, setShowProgressMap] = useState<Record<string, WatchProgress>>({});
+  const [failoverNotice, setFailoverNotice] = useState<string | null>(null);
+  const [slowStreamHint, setSlowStreamHint] = useState<boolean>(false);
+  const [nextEpisodeInfo, setNextEpisodeInfo] = useState<{
+    season: number;
+    episode: number;
+    title: string;
+  } | null>(null);
+  const [countdownSecs, setCountdownSecs] = useState<number | null>(null);
+  const [countdownCancelled, setCountdownCancelled] = useState(false);
+
+  const activeSource = resolvedSources[activeSourceIndex] ?? null;
+  const isEmbedSource = activeSource?.sourceType === "embed";
+  const isPrimeWire = activeSource?.providerName === "PrimeWire";
+  const isVidFast = activeSource?.providerName === "VidFast";
+  const isVidLink = activeSource?.providerName === "VidLink";
+  const isVidSrc = activeSource?.providerName === "VidSrc";
+  const isVidCore = activeSource?.providerName === "VidCore";
+  const autoSkipCredits = settings?.auto_skip_credits !== "false";
+
+  // Sync defaults from settings when session opens
+  useEffect(() => {
+    if (!playerSession) return;
+    setEmbedLang(settings?.default_subtitle_lang || "en");
+    const skipEnabled = settings?.auto_skip_intro !== "false";
+    setAutoSkipIntro(skipEnabled);
+    const skipDur = Math.max(30, Number(settings?.intro_skip_secs || 85) || 85);
+    setIntroWindow({ start: 2, end: skipDur });
+    setCreditsStartSecs(null);
+    setIntroSourceLabel("Default");
+    setSegmentsLoaded(false);
+    setIntroSkipped(false);
+    setIntroToast(null);
+    setPlaybackRate(1);
+    setEmbedReloadKey(0);
+    setEmbedStreamStarted(false);
+    videoAspectRef.current = undefined;
+    setDrawerSeason(playerSession.season || 1);
+  }, [playerSession, settings]);
+
+  // Load TV seasons and per-episode watch progress for in-player Episode Selector
+  useEffect(() => {
+    if (!playerSession || playerSession.mediaType !== "tv") {
+      setSeasonsList([]);
+      setDrawerEpisodes([]);
+      setShowProgressMap({});
+      return;
+    }
+    let cancelled = false;
+    Promise.all([
+      api.tmdbGetDetails(playerSession.tmdbId, "tv"),
+      api.getShowProgress(playerSession.tmdbId).catch(() => [] as WatchProgress[]),
+    ])
+      .then(([details, progList]) => {
+        if (cancelled) return;
+        setSeasonsList(details.seasons || []);
+        const map: Record<string, WatchProgress> = {};
+        for (const p of progList) {
+          map[`${p.season}-${p.episode}`] = p;
+        }
+        setShowProgressMap(map);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [playerSession?.tmdbId, playerSession?.mediaType, playerSession?.season, playerSession?.episode]);
+
+  // Load episodes for selected season whenever the in-player Episodes drawer opens or season changes
+  useEffect(() => {
+    if (!playerSession || playerSession.mediaType !== "tv" || openMenu !== "episodes") return;
+    let cancelled = false;
+    setLoadingEpisodes(true);
+    api
+      .tmdbGetSeason(playerSession.tmdbId, drawerSeason)
+      .then((res) => {
+        if (!cancelled) {
+          setDrawerEpisodes(res.episodes || []);
+          setLoadingEpisodes(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDrawerEpisodes([]);
+          setLoadingEpisodes(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [playerSession?.tmdbId, playerSession?.mediaType, openMenu, drawerSeason]);
+
+  // Fetch exact intro & credits timestamps from TheIntroDB alongside stream resolution
+  useEffect(() => {
+    if (!playerSession) return;
+    let cancelled = false;
+    api
+      .getMediaSegments({
+        tmdbId: playerSession.tmdbId,
+        mediaType: playerSession.mediaType,
+        season: playerSession.mediaType === "tv" ? playerSession.season : undefined,
+        episode: playerSession.mediaType === "tv" ? playerSession.episode : undefined,
+      })
+      .then((segs) => {
+        if (cancelled) return;
+        if (segs.intro && segs.intro.endSecs > segs.intro.startSecs) {
+          setIntroWindow({
+            start: Math.max(0, segs.intro.startSecs),
+            end: segs.intro.endSecs,
+          });
+          setIntroSourceLabel(segs.source || "TheIntroDB");
+        }
+        if (segs.credits && segs.credits.startSecs > 30) {
+          setCreditsStartSecs(segs.credits.startSecs);
+        }
+        setSegmentsLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) setSegmentsLoaded(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [playerSession]);
+
+  const embedUrl = useMemo(() => {
+    if (!activeSource || activeSource.sourceType !== "embed") return null;
+    // Wait briefly for TheIntroDB timestamps before rendering PrimeWire/VidFast/VidLink iframe so startAt uses exact intro end
+    if (!segmentsLoaded && (isPrimeWire || isVidFast || isVidLink)) return null;
+
+    try {
+      const u = new URL(activeSource.proxiedUrl);
+      let startAt = Math.floor(seekTimestampRef.current);
+
+      // For PrimeWire / VidFast / VidLink TV episodes starting near 0 with Auto Skip Intro enabled
+      // and intro starting near 0 (<= 5s), jump past exact intro at initial load.
+      if (
+        (isPrimeWire || isVidFast || isVidLink) &&
+        playerSession?.mediaType === "tv" &&
+        autoSkipIntro &&
+        !introSkipped &&
+        startAt < 3 &&
+        introWindow.start <= 5
+      ) {
+        startAt = Math.ceil(introWindow.end);
+      }
+
+      if (isPrimeWire) {
+        // 'a=1' disables PrimeSrc splash popup redirect, 'autoplay=1' starts next episode automatically
+        u.searchParams.set("a", "1");
+        u.searchParams.set("autoplay", "1");
+        if (startAt > 2) u.searchParams.set("startAt", String(startAt));
+      } else if (isVidFast) {
+        u.searchParams.set("autoPlay", "true");
+        u.searchParams.set("theme", "E50914");
+        u.searchParams.set("nextButton", "false");
+        u.searchParams.set("autoNext", "false");
+        if (startAt > 2) u.searchParams.set("startAt", String(startAt));
+        if (embedLang && embedLang !== "off") u.searchParams.set("sub", embedLang);
+      } else if (isVidLink) {
+        u.searchParams.set("primaryColor", "E50914");
+        u.searchParams.set("secondaryColor", "14141A");
+        u.searchParams.set("iconColor", "FFFFFF");
+        u.searchParams.set("icons", "vid");
+        u.searchParams.set("autoplay", "true");
+        u.searchParams.set("nextbutton", "false");
+        u.searchParams.set("title", "true");
+        u.searchParams.set("poster", "false");
+        if (startAt > 2) u.searchParams.set("startAt", String(startAt));
+      } else if (isVidCore) {
+        u.searchParams.set("autoplay", "1");
+        u.searchParams.set("theme", "E50914");
+        u.searchParams.set("color", "E50914");
+        if (startAt > 2) u.searchParams.set("startAt", String(startAt));
+        if (embedLang && embedLang !== "off") u.searchParams.set("lang", embedLang);
+      } else {
+        // VidSrc parameters
+        u.searchParams.set("autoplay", "1");
+        u.searchParams.set("autonext", "0");
+        if (startAt > 2) u.searchParams.set("startAt", String(startAt));
+        if (embedLang && embedLang !== "off") u.searchParams.set("ds_lang", embedLang);
+      }
+      return u.toString();
+    } catch {
+      return activeSource.proxiedUrl;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeSource,
+    segmentsLoaded,
+    isPrimeWire,
+    isVidFast,
+    isVidLink,
+    isVidCore,
+    embedLang,
+    embedReloadKey,
+    playerSession?.tmdbId,
+    playerSession?.season,
+    playerSession?.episode,
+  ]);
+
+  // Clear any legacy assumption: intro skipping is triggered live when playback reports timeupdate in introWindow.
+
+  // Persist current playback progress to SQLite
+  const saveProgress = useCallback(
+    (forcePosition?: number, forceDuration?: number) => {
+      if (!playerSession) return;
+      let pos = forcePosition;
+      let dur = forceDuration;
+
+      if (isEmbedSource) {
+        pos = pos ?? embedProgressRef.current.position;
+        dur = dur ?? embedProgressRef.current.duration;
+      } else {
+        const video = videoRef.current;
+        if (!video) return;
+        pos = pos ?? video.currentTime;
+        dur = dur ?? (Number.isFinite(video.duration) ? video.duration : duration);
+      }
+
+      if (!pos || !Number.isFinite(pos) || pos < 1) return;
+
+      api
+        .upsertWatchProgress({
+          tmdbId: playerSession.tmdbId,
+          mediaType: playerSession.mediaType,
+          season: playerSession.season,
+          episode: playerSession.episode,
+          positionSecs: pos,
+          durationSecs: dur && dur > 0 ? dur : 0,
+          title: playerSession.title,
+          posterPath: playerSession.posterPath,
+          backdropPath: playerSession.backdropPath,
+          episodeTitle: playerSession.episodeTitle,
+        })
+        .catch(() => {});
+    },
+    [playerSession, duration, isEmbedSource]
+  );
+
+  // Resolve streams via Rust ProviderManager when playerSession opens
+  useEffect(() => {
+    if (!playerSession) return;
+    let cancelled = false;
+    seekTimestampRef.current = playerSession.resumePositionSecs || 0;
+    embedResumePendingRef.current = (playerSession.resumePositionSecs || 0) > 5;
+    embedProgressRef.current = {
+      position: playerSession.resumePositionSecs || 0,
+      duration: 0,
+    };
+    lastEmbedSaveAtRef.current = 0;
+    setCountdownSecs(null);
+    setCountdownCancelled(false);
+    setOpenMenu(null);
+    setFailoverNotice(null);
+
+    if (playerSession.directSources && playerSession.directSources.length > 0) {
+      setStreamResolutionResult(playerSession.directSources, null);
+      return;
+    }
+
+    setResolvingStream(true);
+
+    api
+      .resolveStreams({
+        tmdbId: playerSession.tmdbId,
+        mediaType: playerSession.mediaType,
+        season: playerSession.mediaType === "tv" ? playerSession.season : undefined,
+        episode: playerSession.mediaType === "tv" ? playerSession.episode : undefined,
+        title: playerSession.title,
+      })
+      .then((sources) => {
+        if (!cancelled) {
+          setStreamResolutionResult(sources, null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          const msg =
+            typeof err === "object" && err !== null && "message" in err
+              ? String((err as { message: unknown }).message)
+              : String(err);
+          setStreamResolutionResult([], msg);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [playerSession, setResolvingStream, setStreamResolutionResult]);
+
+  // Ensure we know the next episode for TV playback (for Auto-Next Episode)
+  useEffect(() => {
+    if (!playerSession || playerSession.mediaType !== "tv") {
+      setNextEpisodeInfo(null);
+      return;
+    }
+    if (playerSession.nextEpisode) {
+      setNextEpisodeInfo(playerSession.nextEpisode);
+      return;
+    }
+    let cancelled = false;
+    api
+      .tmdbGetSeason(playerSession.tmdbId, playerSession.season)
+      .then(async (season) => {
+        if (cancelled) return;
+        const nextEp = season.episodes.find(
+          (e) => e.episodeNumber === playerSession.episode + 1
+        );
+        if (nextEp) {
+          setNextEpisodeInfo({
+            season: nextEp.seasonNumber,
+            episode: nextEp.episodeNumber,
+            title: nextEp.name,
+          });
+          return;
+        }
+        // Check first episode of next season on season finale
+        try {
+          const nextSeason = await api.tmdbGetSeason(
+            playerSession.tmdbId,
+            playerSession.season + 1
+          );
+          if (cancelled) return;
+          const firstNext = nextSeason.episodes.find((e) => e.episodeNumber === 1) ?? nextSeason.episodes[0];
+          if (firstNext) {
+            setNextEpisodeInfo({
+              season: firstNext.seasonNumber,
+              episode: firstNext.episodeNumber,
+              title: firstNext.name,
+            });
+          } else {
+            setNextEpisodeInfo(null);
+          }
+        } catch {
+          if (!cancelled) setNextEpisodeInfo(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setNextEpisodeInfo(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [playerSession]);
+
+  const sendEmbedCommand = useCallback(
+    (action: string, value?: number) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+
+      // Universal WebView2 cross-frame video bridge command
+      if (action === "play" || action === "pause") {
+        win.postMessage({ type: "FREEFLIX_VIDEO_CMD", command: action }, "*");
+      } else if (action === "setCleanUI") {
+        win.postMessage(
+          { type: "FREEFLIX_VIDEO_CMD", command: "setCleanUI", value: Boolean(value) },
+          "*"
+        );
+        return;
+      } else if (action === "setPipFit") {
+        win.postMessage(
+          { type: "FREEFLIX_VIDEO_CMD", command: "setPipFit", value: Boolean(value) },
+          "*"
+        );
+        return;
+      } else if (action === "volume" && value !== undefined) {
+        win.postMessage({ type: "FREEFLIX_VIDEO_CMD", command: "setVolume", value }, "*");
+      } else if (action === "mute" || action === "unmute") {
+        win.postMessage(
+          { type: "FREEFLIX_VIDEO_CMD", command: "mute", value: action === "mute" },
+          "*"
+        );
+      } else if (action === "rate" && value !== undefined) {
+        win.postMessage({ type: "FREEFLIX_VIDEO_CMD", command: "setRate", value }, "*");
+      } else if (action.startsWith("seek")) {
+        const rest = action.slice(4);
+        let target = Number(rest);
+        if (rest.startsWith("+") || rest.startsWith("-")) {
+          target = Math.max(0, embedProgressRef.current.position + Number(rest));
+        }
+        if (Number.isFinite(target)) {
+          win.postMessage({ type: "FREEFLIX_VIDEO_CMD", command: "seek", value: target }, "*");
+        }
+      }
+
+      if (isPrimeWire) {
+        if (action === "play" || action === "pause") {
+          win.postMessage({ command: action }, "*");
+        } else if (action === "mute" || action === "unmute") {
+          win.postMessage({ command: "mute", muted: action === "mute" }, "*");
+        } else if (action === "volume" && value !== undefined) {
+          win.postMessage({ command: "volume", level: value }, "*");
+        } else if (action.startsWith("seek")) {
+          const rest = action.slice(4);
+          let target = Number(rest);
+          if (rest.startsWith("+") || rest.startsWith("-")) {
+            target = Math.max(0, embedProgressRef.current.position + Number(rest));
+          }
+          if (Number.isFinite(target)) {
+            win.postMessage({ command: "seek", time: target }, "*");
+          }
+        }
+        return;
+      }
+
+      if (isVidSrc) {
+        const payload =
+          value !== undefined ? { player: true, action, value } : { player: true, action };
+        win.postMessage(payload, "*");
+      }
+    },
+    [isPrimeWire, isVidSrc]
+  );
+
+  // Skip Intro action (works on Native HLS/MP4 and all embed servers via cross-frame bridge)
+  const performSkipIntro = useCallback(
+    (targetPos: number) => {
+      const prevPos = isEmbedSource
+        ? embedProgressRef.current.position
+        : videoRef.current?.currentTime ?? 0;
+
+      const roundedTarget = Math.ceil(targetPos);
+      setIntroSkipped(true);
+
+      if (isEmbedSource) {
+        sendEmbedCommand(`seek${roundedTarget}`);
+        window.setTimeout(() => {
+          if (embedProgressRef.current.position < roundedTarget - 3) {
+            sendEmbedCommand(`seek${roundedTarget}`);
+          }
+        }, 650);
+        embedProgressRef.current.position = roundedTarget;
+        setCurrentTime(roundedTarget);
+      } else if (videoRef.current) {
+        videoRef.current.currentTime = targetPos;
+        setCurrentTime(targetPos);
+      }
+
+      setIntroToast({ prevPos, targetPos: roundedTarget });
+      window.setTimeout(() => setIntroToast(null), 6500);
+    },
+    [isEmbedSource, sendEmbedCommand]
+  );
+
+  const undoSkipIntro = useCallback(() => {
+    if (!introToast) return;
+    const backPos = introToast.prevPos;
+    setIntroToast(null);
+    if (isEmbedSource) {
+      sendEmbedCommand(`seek${Math.floor(backPos)}`);
+      embedProgressRef.current.position = backPos;
+      setCurrentTime(backPos);
+    } else if (videoRef.current) {
+      videoRef.current.currentTime = backPos;
+      setCurrentTime(backPos);
+    }
+  }, [introToast, isEmbedSource, sendEmbedCommand]);
+
+  // Automatic failover to next resolved stream source at exact timestamp
+  const triggerFailover = useCallback(() => {
+    const video = videoRef.current;
+    if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+      seekTimestampRef.current = video.currentTime;
+    }
+    if (activeSourceIndex + 1 < resolvedSources.length) {
+      const nextIdx = activeSourceIndex + 1;
+      const nextSrc = resolvedSources[nextIdx];
+      setActiveSourceIndex(nextIdx);
+      setFailoverNotice(
+        `Switched stream to ${nextSrc.providerName} (${nextSrc.quality})`
+      );
+      setTimeout(() => setFailoverNotice(null), 4000);
+    }
+  }, [activeSourceIndex, resolvedSources, setActiveSourceIndex]);
+
+  // Initialize hls.js or native video playback when activeSource changes (non-embed sources)
+  useEffect(() => {
+    if (!activeSource || activeSource.sourceType === "embed") {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      setBuffering(false);
+      return;
+    }
+
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    setBuffering(true);
+    setQualities([]);
+    setAudioTracks([]);
+    setSubtitleTracks([]);
+    setSelectedQuality(-1);
+
+    const applyResumeSeek = () => {
+      if (seekTimestampRef.current > 2 && video) {
+        video.currentTime = seekTimestampRef.current;
+      }
+    };
+
+    if (activeSource.isHls && Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        abrEwmaDefaultEstimate: 10_000_000,
+        maxBufferLength: 60,
+        maxMaxBufferLength: 120,
+        maxBufferSize: 80 * 1000 * 1000,
+        backBufferLength: 30,
+        fragLoadingTimeOut: 20000,
+        manifestLoadingTimeOut: 15000,
+        fragLoadingMaxRetry: 3,
+        levelLoadingMaxRetry: 3,
+      });
+
+      hlsRef.current = hls;
+      hls.loadSource(activeSource.proxiedUrl);
+      hls.attachMedia(video);
+
+      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+        const opts: QualityOption[] = data.levels.map((lvl, idx) => ({
+          index: idx,
+          height: lvl.height,
+          label: lvl.height
+            ? `${lvl.height}p`
+            : `${Math.round(lvl.bitrate / 1000)} kbps`,
+        }));
+        setQualities(opts);
+
+        const pref = settings?.preferred_quality;
+        if (pref && pref !== "auto" && opts.length > 0) {
+          const targetHeight = parseInt(pref, 10);
+          const sorted = [...opts].sort((a, b) => b.height - a.height);
+          const match =
+            sorted.find((o) => o.height > 0 && o.height <= targetHeight) ??
+            sorted[0];
+          if (match) {
+            hls.currentLevel = match.index;
+            hls.nextLevel = match.index;
+            setSelectedQuality(match.index);
+          }
+        }
+
+        applyResumeSeek();
+        video.play().catch(() => {});
+      });
+
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_evt, data) => {
+        const tracks = data.audioTracks.map((t, idx) => ({
+          index: idx,
+          label: t.name || t.lang || `Audio ${idx + 1}`,
+          lang: t.lang || "und",
+        }));
+        setAudioTracks(tracks);
+        const prefLang = settings?.default_subtitle_lang;
+        if (prefLang && prefLang !== "off") {
+          const idx = tracks.findIndex((t) =>
+            t.lang.toLowerCase().startsWith(prefLang.toLowerCase())
+          );
+          if (idx >= 0) {
+            hls.audioTrack = idx;
+            setSelectedAudio(idx);
+          } else {
+            setSelectedAudio(hls.audioTrack);
+          }
+        } else {
+          setSelectedAudio(hls.audioTrack);
+        }
+      });
+
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_evt, data) => {
+        const tracks = data.subtitleTracks.map((t, idx) => ({
+          index: idx,
+          label: t.name || t.lang || `Subtitle ${idx + 1}`,
+          lang: t.lang || "en",
+        }));
+        setSubtitleTracks(tracks);
+
+        const defaultLang = settings?.default_subtitle_lang || "en";
+        if (defaultLang !== "off") {
+          const idx = tracks.findIndex((t) =>
+            t.lang.toLowerCase().startsWith(defaultLang.toLowerCase())
+          );
+          if (idx >= 0) {
+            hls.subtitleTrack = idx;
+            setSelectedSubtitle(idx);
+          }
+        }
+      });
+
+      hls.on(Hls.Events.ERROR, (_evt, data) => {
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            triggerFailover();
+          }
+        }
+      });
+
+      return () => {
+        hls.destroy();
+        hlsRef.current = null;
+      };
+    } else {
+      video.src = activeSource.proxiedUrl;
+      const onLoaded = () => {
+        applyResumeSeek();
+        video.play().catch(() => {});
+      };
+      const onErr = () => triggerFailover();
+      video.addEventListener("loadedmetadata", onLoaded);
+      video.addEventListener("error", onErr);
+      return () => {
+        video.removeEventListener("loadedmetadata", onLoaded);
+        video.removeEventListener("error", onErr);
+      };
+    }
+  }, [activeSource, settings, triggerFailover]);
+
+  // Unified handler for live embed time/status updates (PrimeWire, VidFast, VidLink, VidSrc, VidCore)
+  const handleLivePlaybackUpdate = useCallback(
+    (pos: number, dur: number, status: string) => {
+      embedProgressRef.current = { position: pos, duration: dur };
+      setCurrentTime(pos);
+      if (dur > 0) setDuration(dur);
+
+      if (status === "playing" || status === "play" || status === "timeupdate" || status === "loadedmetadata") {
+        if (status === "playing" || status === "play" || (status === "timeupdate" && pos > 0)) {
+          embedAutoplayPendingRef.current = false;
+        }
+        setPlaying(true);
+        setBuffering(false);
+
+        // Enforce saved Continue Watching position on hosts that ignore ?startAt=
+        if (embedResumePendingRef.current && seekTimestampRef.current > 5) {
+          const resumeTarget = Math.floor(seekTimestampRef.current);
+          if (pos < Math.max(3, resumeTarget - 5) && (dur <= 0 || resumeTarget < dur - 5)) {
+            embedResumePendingRef.current = false;
+            sendEmbedCommand(`seek${resumeTarget}`);
+            return;
+          }
+          if (pos >= resumeTarget - 5) {
+            embedResumePendingRef.current = false;
+          }
+        }
+
+        // Auto skip intro when playback enters [introWindow.start, introWindow.end - 3]
+        if (
+          playerSession?.mediaType === "tv" &&
+          autoSkipIntro &&
+          !introSkipped &&
+          !isVidCore &&
+          pos >= Math.max(0.5, introWindow.start) &&
+          pos < introWindow.end - 3
+        ) {
+          performSkipIntro(introWindow.end);
+        }
+
+        const now = Date.now();
+        if (now - lastEmbedSaveAtRef.current >= 10000) {
+          lastEmbedSaveAtRef.current = now;
+          saveProgress(pos, dur);
+        }
+
+        const creditsThreshold =
+          creditsStartSecs !== null
+            ? creditsStartSecs
+            : playerSession?.mediaType === "tv" && dur > 600
+            ? Math.max(dur - 60, dur * 0.92)
+            : null;
+
+        const nearCredits =
+          autoSkipCredits &&
+          creditsThreshold !== null &&
+          pos >= creditsThreshold &&
+          creditsThreshold > 30;
+        const nearEnd = dur > 30 && dur - pos <= 15;
+        const atVeryEnd = dur > 30 && dur - pos <= 2;
+
+        if (
+          settings?.autoplay_next_episode !== "false" &&
+          nextEpisodeInfo &&
+          !countdownCancelled
+        ) {
+          if (atVeryEnd) {
+            setCountdownSecs(0);
+          } else if (countdownSecs === null && (nearCredits || nearEnd)) {
+            setCountdownSecs(5);
+          }
+        }
+      } else if (status === "paused" || status === "pause" || status === "seeked") {
+        if (status === "paused" || status === "pause") {
+          embedAutoplayPendingRef.current = false;
+          setPlaying(false);
+        }
+        saveProgress(pos, dur);
+      } else if (status === "completed" || status === "ended") {
+        setPlaying(false);
+        saveProgress(dur > 0 ? dur : pos, dur);
+        if (
+          settings?.autoplay_next_episode !== "false" &&
+          nextEpisodeInfo &&
+          !countdownCancelled
+        ) {
+          setCountdownSecs(0);
+        }
+      }
+    },
+    [
+      playerSession,
+      autoSkipIntro,
+      introSkipped,
+      isVidCore,
+      introWindow,
+      creditsStartSecs,
+      autoSkipCredits,
+      performSkipIntro,
+      saveProgress,
+      sendEmbedCommand,
+      settings,
+      nextEpisodeInfo,
+      countdownCancelled,
+      countdownSecs,
+    ]
+  );
+
+  // Automatically start playback when embed iframe loads or switches to next episode
+  useEffect(() => {
+    if (!isEmbedSource || !embedUrl) {
+      embedAutoplayPendingRef.current = false;
+      setEmbedStreamStarted(false);
+      return;
+    }
+    setPlaying(false);
+    setEmbedStreamStarted(false);
+    embedAutoplayPendingRef.current = true;
+    let attempts = 0;
+    const kick = window.setTimeout(() => {
+      if (embedAutoplayPendingRef.current) sendEmbedCommand("play");
+    }, 350);
+    const id = window.setInterval(() => {
+      attempts += 1;
+      if (!embedAutoplayPendingRef.current || attempts > 22) {
+        window.clearInterval(id);
+        return;
+      }
+      sendEmbedCommand("play");
+    }, 900);
+    return () => {
+      window.clearTimeout(kick);
+      window.clearInterval(id);
+    };
+  }, [isEmbedSource, embedUrl, sendEmbedCommand]);
+
+  // Show quick server-switch prompt if active embed hasn't reported playback after 10 seconds
+  useEffect(() => {
+    setSlowStreamHint(false);
+    if (!playerSession || !isEmbedSource || activeSourceIndex + 1 >= resolvedSources.length) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!playing) {
+        setSlowStreamHint(true);
+      }
+    }, 10000);
+    return () => window.clearTimeout(timer);
+  }, [playerSession, isEmbedSource, activeSourceIndex, resolvedSources.length, playing]);
+
+  // Sync Clean Netflix HUD CSS & zero-black-bar PiP fit inside embedded player frames
+  useEffect(() => {
+    if (!isEmbedSource) return;
+    const enableClean = (cleanEmbedHud || isPipMode) && embedStreamStarted;
+    sendEmbedCommand("setCleanUI", enableClean ? 1 : 0);
+    sendEmbedCommand("setPipFit", isPipMode ? 1 : 0);
+    if (enableClean || isPipMode) {
+      const t = window.setTimeout(() => {
+        if (enableClean) sendEmbedCommand("setCleanUI", 1);
+        if (isPipMode) sendEmbedCommand("setPipFit", 1);
+      }, 650);
+      return () => window.clearTimeout(t);
+    }
+  }, [isEmbedSource, cleanEmbedHud, isPipMode, embedStreamStarted, sendEmbedCommand]);
+
+  // Listen for VidFast / VidSrc / VidLink / VidCore postMessage events
+  useEffect(() => {
+    if (!playerSession || !isEmbedSource) return;
+
+    const onMessage = (event: MessageEvent) => {
+      const payload = event.data;
+      if (!payload) return;
+
+      // 0. Universal WebView2 cross-frame <video> bridge events
+      if (payload.type === "FREEFLIX_VIDEO_EVENT") {
+        setBuffering(false);
+        const pos = typeof payload.currentTime === "number" ? payload.currentTime : 0;
+        const dur = typeof payload.duration === "number" ? payload.duration : 0;
+        if (typeof payload.bufferedEnd === "number" && Number.isFinite(payload.bufferedEnd)) {
+          setBufferedEnd(payload.bufferedEnd);
+        }
+        if (typeof payload.muted === "boolean") {
+          setMuted(payload.muted);
+        }
+        if (typeof payload.volume === "number" && Number.isFinite(payload.volume)) {
+          setVolume(payload.volume);
+        }
+        if (
+          typeof payload.videoWidth === "number" &&
+          typeof payload.videoHeight === "number" &&
+          payload.videoWidth > 0 &&
+          payload.videoHeight > 0
+        ) {
+          const nextRatio = payload.videoWidth / payload.videoHeight;
+          if (Math.abs((videoAspectRef.current ?? 0) - nextRatio) > 0.02) {
+            videoAspectRef.current = nextRatio;
+            api.setPipAspectRatio(nextRatio).catch(() => {});
+          }
+        }
+        if (pos > 0 || !payload.paused) {
+          setEmbedStreamStarted(true);
+        }
+        if (
+          (payload.event === "loadedmetadata" || payload.event === "durationchange") &&
+          payload.paused
+        ) {
+          if (dur > 0) setDuration(dur);
+          return;
+        }
+        const status = payload.ended
+          ? "ended"
+          : payload.paused
+          ? "paused"
+          : payload.event || "timeupdate";
+        handleLivePlaybackUpdate(pos, dur, status);
+        return;
+      }
+
+      // 1. VidCore events: "vidcore:play" | "vidcore:pause" | "vidcore:ended"
+      const vidcoreName =
+        typeof payload === "string"
+          ? payload
+          : typeof payload?.type === "string"
+          ? payload.type
+          : typeof payload?.event === "string"
+          ? payload.event
+          : null;
+
+      if (vidcoreName && vidcoreName.startsWith("vidcore:")) {
+        setBuffering(false);
+        const pos = embedProgressRef.current.position;
+        if (vidcoreName === "vidcore:play") {
+          handleLivePlaybackUpdate(pos, 0, "playing");
+        } else if (vidcoreName === "vidcore:pause") {
+          handleLivePlaybackUpdate(pos, 0, "paused");
+        } else if (vidcoreName === "vidcore:ended") {
+          handleLivePlaybackUpdate(pos, pos, "ended");
+        }
+        return;
+      }
+
+      // 2. VidLink events: { type: "MEDIA_DATA", data: { [tmdbId]: { progress: { watched, duration }, show_progress } } }
+      if (payload.type === "MEDIA_DATA" && payload.data) {
+        const entry = payload.data[String(playerSession.tmdbId)];
+        if (!entry) return;
+        let watched = entry.progress?.watched ?? 0;
+        let dur = entry.progress?.duration ?? 0;
+        if (playerSession.mediaType === "tv" && entry.show_progress) {
+          const epKey = `s${playerSession.season}e${playerSession.episode}`;
+          const epProg = entry.show_progress[epKey]?.progress;
+          if (epProg) {
+            watched = epProg.watched ?? watched;
+            dur = epProg.duration ?? dur;
+          }
+        }
+        if (watched > 0) {
+          handleLivePlaybackUpdate(watched, dur, "playing");
+        }
+        return;
+      }
+
+      // 3. VidFast & VidSrc events: { type: "PLAYER_EVENT", data: ... }
+      if (payload.type === "PLAYER_EVENT" && payload.data) {
+        const d = payload.data as {
+          event?: string;
+          currentTime?: number;
+          duration?: number;
+          player_status?: string;
+          player_progress?: number;
+          player_duration?: number;
+        };
+
+        const status = d.event || d.player_status || "timeupdate";
+        const pos =
+          typeof d.currentTime === "number"
+            ? d.currentTime
+            : typeof d.player_progress === "number"
+            ? d.player_progress
+            : embedProgressRef.current.position;
+        const dur =
+          typeof d.duration === "number"
+            ? d.duration
+            : typeof d.player_duration === "number"
+            ? d.player_duration
+            : embedProgressRef.current.duration;
+
+        handleLivePlaybackUpdate(pos, dur, status);
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [playerSession, isEmbedSource, handleLivePlaybackUpdate]);
+
+  // Track elapsed playback time for VidCore (whose postMessage API reports play/pause/ended)
+  useEffect(() => {
+    if (!playerSession || !isVidCore || !playing) return;
+    const id = window.setInterval(() => {
+      embedProgressRef.current.position += playbackRate;
+      setCurrentTime(embedProgressRef.current.position);
+      const now = Date.now();
+      if (now - lastEmbedSaveAtRef.current >= 10000) {
+        lastEmbedSaveAtRef.current = now;
+        saveProgress(embedProgressRef.current.position, 0);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [playerSession, isVidCore, playing, playbackRate, saveProgress]);
+
+  // 10-second periodic progress persistence (native video)
+  useEffect(() => {
+    if (!playerSession || isEmbedSource) return;
+    const id = window.setInterval(() => {
+      if (videoRef.current && !videoRef.current.paused) {
+        saveProgress();
+      }
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [playerSession, isEmbedSource, saveProgress]);
+
+  // Sync custom subtitle overlay + HLS chapter intro detection
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || isEmbedSource) return;
+
+    const updateCue = () => {
+      const tracks = video.textTracks;
+      let text = "";
+      const adjustedTime = video.currentTime - subtitleDelay;
+
+      for (let i = 0; i < tracks.length; i++) {
+        const track = tracks[i];
+        if (track.kind === "chapters" && track.cues) {
+          for (let c = 0; c < track.cues.length; c++) {
+            const cue = track.cues[c] as VTTCue;
+            if (/intro|opening|recap/i.test(cue.text)) {
+              setIntroWindow({
+                start: Math.max(1, cue.startTime),
+                end: cue.endTime,
+              });
+              setIntroSourceLabel("Stream Chapters");
+              break;
+            }
+          }
+        }
+        if (track.mode === "disabled") continue;
+        if (track.cues) {
+          for (let j = 0; j < track.cues.length; j++) {
+            const cue = track.cues[j] as VTTCue;
+            if (adjustedTime >= cue.startTime && adjustedTime <= cue.endTime) {
+              text = cue.text;
+              break;
+            }
+          }
+        }
+        if (text) break;
+      }
+      setActiveCueText(selectedSubtitle === -1 ? "" : text);
+    };
+
+    const interval = window.setInterval(updateCue, 150);
+    return () => window.clearInterval(interval);
+  }, [subtitleDelay, selectedSubtitle, isEmbedSource]);
+
+  // Auto-next episode countdown timer
+  useEffect(() => {
+    if (countdownSecs === null) return;
+    if (countdownSecs <= 0) {
+      if (nextEpisodeInfo && playerSession) {
+        saveProgress(duration);
+        startPlayback({
+          tmdbId: playerSession.tmdbId,
+          mediaType: "tv",
+          title: playerSession.title,
+          season: nextEpisodeInfo.season,
+          episode: nextEpisodeInfo.episode,
+          episodeTitle: nextEpisodeInfo.title,
+          posterPath: playerSession.posterPath,
+          backdropPath: playerSession.backdropPath,
+          resumePositionSecs: 0,
+        });
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCountdownSecs((c) => (c !== null ? c - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [countdownSecs, nextEpisodeInfo, playerSession, saveProgress, duration, startPlayback]);
+
+  // Controls auto-hide on mouse inactivity
+  const bumpControls = useCallback(() => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      if ((isEmbedSource || (videoRef.current && !videoRef.current.paused)) && !openMenu) {
+        setControlsVisible(false);
+      }
+    }, 3000);
+  }, [openMenu, isEmbedSource]);
+
+  const changeSpeed = useCallback(
+    (rate: number) => {
+      setPlaybackRate(rate);
+      if (isEmbedSource) {
+        sendEmbedCommand("rate", rate);
+      } else if (videoRef.current) {
+        videoRef.current.playbackRate = rate;
+      }
+      setOpenMenu(null);
+    },
+    [isEmbedSource, sendEmbedCommand]
+  );
+
+  const changeLanguage = useCallback(
+    (langCode: string) => {
+      setEmbedLang(langCode);
+      setOpenMenu(null);
+      saveSettings({ default_subtitle_lang: langCode }).catch(() => {});
+
+      if (isEmbedSource) {
+        seekTimestampRef.current = embedProgressRef.current.position;
+        setEmbedReloadKey((k) => k + 1);
+      } else if (hlsRef.current) {
+        if (langCode === "off") {
+          setSelectedSubtitle(-1);
+          hlsRef.current.subtitleTrack = -1;
+        } else {
+          const subIdx = subtitleTracks.findIndex((t) =>
+            t.lang.toLowerCase().startsWith(langCode.toLowerCase())
+          );
+          if (subIdx >= 0) {
+            setSelectedSubtitle(subIdx);
+            hlsRef.current.subtitleTrack = subIdx;
+          }
+          const audIdx = audioTracks.findIndex((t) =>
+            t.lang.toLowerCase().startsWith(langCode.toLowerCase())
+          );
+          if (audIdx >= 0) {
+            setSelectedAudio(audIdx);
+            hlsRef.current.audioTrack = audIdx;
+          }
+        }
+      }
+    },
+    [isEmbedSource, saveSettings, subtitleTracks, audioTracks]
+  );
+
+  const togglePlay = useCallback(() => {
+    if (isEmbedSource) {
+      if (playing) embedAutoplayPendingRef.current = false;
+      sendEmbedCommand(playing ? "pause" : "play");
+      setPlaying((p) => !p);
+      bumpControls();
+      return;
+    }
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+      saveProgress();
+    }
+    bumpControls();
+  }, [isEmbedSource, sendEmbedCommand, playing, bumpControls, saveProgress]);
+
+  const seekBy = useCallback(
+    (delta: number) => {
+      if (isEmbedSource) {
+        sendEmbedCommand(delta >= 0 ? `seek+${delta}` : `seek${delta}`);
+        bumpControls();
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+      const next = Math.max(
+        0,
+        Math.min(video.duration || Infinity, video.currentTime + delta)
+      );
+      video.currentTime = next;
+      setCurrentTime(next);
+      bumpControls();
+    },
+    [isEmbedSource, sendEmbedCommand, bumpControls]
+  );
+
+  const toggleMute = useCallback(() => {
+    if (isEmbedSource) {
+      sendEmbedCommand(muted ? "unmute" : "mute");
+      setMuted((m) => !m);
+      bumpControls();
+      return;
+    }
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+    setMuted(video.muted);
+    bumpControls();
+  }, [isEmbedSource, sendEmbedCommand, muted, bumpControls]);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  const togglePiP = useCallback(() => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    api
+      .setPipMode(!isPipMode, !isPipMode ? videoAspectRef.current : undefined)
+      .catch(() => {});
+  }, [isPipMode]);
+
+  const handleExit = useCallback(() => {
+    saveProgress();
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    closePlayer();
+  }, [saveProgress, closePlayer]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  // Keyboard shortcuts (works in top window AND when focus is inside PrimeWire/host iframes)
+  useEffect(() => {
+    if (!playerSession) return;
+    const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+    const handleShortcutKey = (key: string, prevent?: () => void) => {
+      if (key === " " || key === "Spacebar" || key.toLowerCase() === "k") {
+        prevent?.();
+        togglePlay();
+      } else if (key === "ArrowLeft") {
+        prevent?.();
+        seekBy(-10);
+      } else if (key === "ArrowRight") {
+        prevent?.();
+        seekBy(10);
+      } else if (!isEmbedSource && key === "ArrowUp") {
+        prevent?.();
+        const video = videoRef.current;
+        if (video) {
+          const next = Math.min(1, video.volume + 0.1);
+          video.volume = next;
+          video.muted = false;
+          setVolume(next);
+          setMuted(false);
+          bumpControls();
+        }
+      } else if (!isEmbedSource && key === "ArrowDown") {
+        prevent?.();
+        const video = videoRef.current;
+        if (video) {
+          const next = Math.max(0, video.volume - 0.1);
+          video.volume = next;
+          setVolume(next);
+          bumpControls();
+        }
+      } else if (key === ">" || key === ".") {
+        prevent?.();
+        const idx = speeds.findIndex((s) => s >= playbackRate);
+        const next = speeds[Math.min(speeds.length - 1, idx + 1)] ?? 2;
+        changeSpeed(next);
+      } else if (key === "<" || key === ",") {
+        prevent?.();
+        const idx = speeds.findIndex((s) => s >= playbackRate);
+        const prev = speeds[Math.max(0, idx - 1)] ?? 0.5;
+        changeSpeed(prev);
+      } else if (key.toLowerCase() === "f") {
+        prevent?.();
+        toggleFullscreen();
+      } else if (key.toLowerCase() === "m") {
+        prevent?.();
+        toggleMute();
+      } else if (!isEmbedSource && key.toLowerCase() === "c") {
+        prevent?.();
+        if (subtitleTracks.length > 0) {
+          const nextSub = selectedSubtitle === -1 ? 0 : -1;
+          setSelectedSubtitle(nextSub);
+          if (hlsRef.current) hlsRef.current.subtitleTrack = nextSub;
+        }
+      } else if (key === "Escape") {
+        prevent?.();
+        if (openMenu) {
+          setOpenMenu(null);
+        } else if (isPipMode) {
+          api.setPipMode(false).catch(() => {});
+        } else {
+          handleExit();
+        }
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.shiftKey && (e.key.toLowerCase() === "z" || e.code === "KeyZ")) {
+        e.preventDefault();
+        togglePiP();
+        return;
+      }
+      handleShortcutKey(e.key, () => e.preventDefault());
+    };
+    const onFrameKeyMessage = (e: MessageEvent) => {
+      if (e.data?.type === "FREEFLIX_PIP_SHORTCUT") {
+        togglePiP();
+        return;
+      }
+      if (e.data?.type === "FREEFLIX_KEY_EVENT" && typeof e.data.key === "string") {
+        handleShortcutKey(e.data.key);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("message", onFrameKeyMessage);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("message", onFrameKeyMessage);
+    };
+  }, [
+    playerSession,
+    isEmbedSource,
+    isPrimeWire,
+    isVidSrc,
+    togglePlay,
+    seekBy,
+    toggleFullscreen,
+    toggleMute,
+    togglePiP,
+    isPipMode,
+    handleExit,
+    bumpControls,
+    subtitleTracks,
+    selectedSubtitle,
+    openMenu,
+    playbackRate,
+    changeSpeed,
+  ]);
+
+  const progressPct = useMemo(
+    () => (duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0),
+    [currentTime, duration]
+  );
+
+  const bufferedPct = useMemo(
+    () => (duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0),
+    [bufferedEnd, duration]
+  );
+
+  const effectiveCreditsStart =
+    creditsStartSecs !== null
+      ? creditsStartSecs
+      : playerSession?.mediaType === "tv" && duration > 600
+      ? Math.max(duration - 60, duration * 0.92)
+      : null;
+
+  const showManualSkipIntro =
+    playerSession?.mediaType === "tv" &&
+    !introSkipped &&
+    currentTime >= introWindow.start &&
+    currentTime < introWindow.end - 2;
+
+  const showSkipCredits =
+    playerSession?.mediaType === "tv" &&
+    Boolean(nextEpisodeInfo) &&
+    effectiveCreditsStart !== null &&
+    currentTime >= effectiveCreditsStart - 5 &&
+    countdownSecs === null;
+
+  if (!playerSession) return null;
+
+  const subtitleClass =
+    subtitleSize === "sm"
+      ? "text-sm sm:text-base"
+      : subtitleSize === "lg"
+      ? "text-xl sm:text-2xl"
+      : "text-base sm:text-xl";
+
+  const useNetflixHud = !isEmbedSource || (cleanEmbedHud && embedStreamStarted);
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={bumpControls}
+      className={`fixed inset-0 z-50 bg-black flex flex-col select-none ${
+        controlsVisible || !useNetflixHud ? "cursor-default" : "cursor-none"
+      }`}
+    >
+      {/* Top Bar: Auto-fading floating overlay once Netflix HUD is active; slim docked pre-play bar before playback starts */}
+      {!isPipMode && (
+      <div
+        className={
+          useNetflixHud
+            ? `absolute top-0 inset-x-0 z-20 p-5 bg-gradient-to-b from-black/85 via-black/35 to-transparent transition-opacity duration-300 flex items-center justify-between gap-4 pointer-events-none ${
+                controlsVisible || !playing || openMenu ? "opacity-100" : "opacity-0"
+              }`
+            : "h-11 shrink-0 z-30 px-4 bg-[#0D0D13] border-b border-white/10 flex items-center justify-between gap-3"
+        }
+      >
+        <div className="flex items-center gap-3 min-w-0 pointer-events-auto">
+          <button
+            onClick={handleExit}
+            className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
+            title="Exit Player (Esc)"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-white truncate">
+              {playerSession.title}
+            </h2>
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400 truncate">
+              {playerSession.mediaType === "tv" && (
+                <span>
+                  S{playerSession.season} • E{playerSession.episode}
+                  {playerSession.episodeTitle ? ` — ${playerSession.episodeTitle}` : ""}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 justify-end pointer-events-auto">
+          {/* Auto-Skip Intro Quick Toggle (TV) */}
+          {playerSession.mediaType === "tv" && (
+            <button
+              onClick={() => {
+                const next = !autoSkipIntro;
+                setAutoSkipIntro(next);
+                saveSettings({ auto_skip_intro: next ? "true" : "false" }).catch(() => {});
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                autoSkipIntro
+                  ? "bg-red-600/30 border-red-500/45 text-red-100"
+                  : "bg-white/8 border-white/12 text-zinc-300 hover:bg-white/15"
+              }`}
+              title={`Auto Skip Intro (${introSourceLabel}: ${formatTime(introWindow.start)}–${formatTime(introWindow.end)})`}
+            >
+              <FastForward className="w-3 h-3" />
+              <span className="hidden sm:inline">
+                Auto Skip: {autoSkipIntro ? "ON" : "OFF"}
+              </span>
+            </button>
+          )}
+
+          {/* Language Selector (only before playback or on providers supporting query lang) */}
+          {(!useNetflixHud && (isVidFast || isVidSrc || isVidCore)) && (
+            <div className="relative">
+              <button
+                onClick={() =>
+                  setOpenMenu((m) => (m === "language" ? null : "language"))
+                }
+                className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/8 hover:bg-white/18 text-xs font-medium text-zinc-200 border border-white/12 cursor-pointer"
+                title="Preferred Subtitle / Audio Language"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                <span className="uppercase">{embedLang}</span>
+              </button>
+              {openMenu === "language" && (
+                <div className="absolute right-0 mt-2 w-44 max-h-64 overflow-y-auto bg-[#14141A]/95 backdrop-blur-xl border border-white/12 rounded-xl p-1.5 shadow-2xl z-40">
+                  <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                    Preferred Language
+                  </p>
+                  {LANGUAGE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.code}
+                      onClick={() => changeLanguage(opt.code)}
+                      className={`w-full text-left px-3 py-1.5 rounded-lg text-xs flex items-center justify-between cursor-pointer ${
+                        embedLang === opt.code
+                          ? "bg-red-600 text-white font-semibold"
+                          : "text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      <span className="opacity-70 uppercase">{opt.code}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Server / Provider Switcher Dropdown */}
+          {activeSource && (
+            <div className="relative">
+              <button
+                onClick={() =>
+                  setOpenMenu((m) => (m === "servers" ? null : "servers"))
+                }
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/8 hover:bg-white/18 text-xs font-medium text-zinc-200 border border-white/12 cursor-pointer"
+                title="Switch Stream Server"
+              >
+                <Server className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{activeSource.providerName}</span>
+              </button>
+              {openMenu === "servers" && (
+                <div className="absolute right-0 mt-2 w-68 bg-[#14141A]/95 backdrop-blur-xl border border-white/12 rounded-xl p-1.5 shadow-2xl z-40">
+                  <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                    Ranked Healthy Servers ({resolvedSources.length})
+                  </p>
+                  {resolvedSources.map((src, idx) => (
+                    <button
+                      key={`${src.providerName}-${idx}`}
+                      onClick={() => {
+                        if (isEmbedSource) {
+                          seekTimestampRef.current = embedProgressRef.current.position;
+                        } else if (videoRef.current) {
+                          seekTimestampRef.current = videoRef.current.currentTime;
+                        }
+                        setActiveSourceIndex(idx);
+                        setOpenMenu(null);
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                        idx === activeSourceIndex
+                          ? "bg-red-600 text-white font-semibold"
+                          : "text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <span>{src.providerName}</span>
+                        {idx === 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-bold uppercase">
+                            Best
+                          </span>
+                        )}
+                      </span>
+                      <span className="opacity-80 shrink-0 font-mono text-[11px]">
+                        {src.quality}
+                        {src.latencyMs > 0 ? ` • ${src.latencyMs}ms` : ""}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {isEmbedSource && embedStreamStarted && (
+            <button
+              onClick={() => setCleanEmbedHud((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                cleanEmbedHud
+                  ? "bg-white/10 border-white/15 text-zinc-200 hover:bg-white/20"
+                  : "bg-amber-500/20 border-amber-400/40 text-amber-200"
+              }`}
+              title={
+                cleanEmbedHud
+                  ? "Switch to Host UI (show PrimeWire / server menus)"
+                  : "Back to Clean Netflix HUD"
+              }
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {cleanEmbedHud ? "Host UI" : "Netflix HUD"}
+              </span>
+            </button>
+          )}
+
+          {!useNetflixHud && (
+            <>
+              <button
+                onClick={togglePiP}
+                className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
+                title="Mini PiP & Send to Tray (Alt+Shift+Z)"
+              >
+                <PictureInPicture2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={toggleFullscreen}
+                className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
+                title="Fullscreen (F)"
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      )}
+
+      {/* Main Viewport Area (full-bleed edge-to-edge) */}
+      <div
+        className={`relative flex-1 min-h-0 w-full flex items-center justify-center bg-black overflow-hidden ${
+          isPipMode ? "group" : ""
+        }`}
+      >
+      {isEmbedSource && embedUrl ? (
+        <iframe
+          key={`${embedUrl}-${embedReloadKey}`}
+          ref={iframeRef}
+          src={embedUrl}
+          title={playerSession.title}
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          allowFullScreen
+          referrerPolicy={isVidCore ? "no-referrer" : "origin"}
+          onLoad={() => {
+            setBuffering(false);
+            if (embedAutoplayPendingRef.current) {
+              window.setTimeout(() => sendEmbedCommand("play"), 350);
+            }
+          }}
+          className="w-full h-full border-0 bg-black"
+        />
+      ) : !isEmbedSource ? (
+        <video
+          ref={videoRef}
+          onClick={togglePlay}
+          onDoubleClick={toggleFullscreen}
+          onPlay={() => setPlaying(true)}
+          onPause={() => {
+            setPlaying(false);
+            saveProgress();
+          }}
+          onWaiting={() => setBuffering(true)}
+          onPlaying={() => setBuffering(false)}
+          onCanPlay={() => setBuffering(false)}
+          onTimeUpdate={() => {
+            const v = videoRef.current;
+            if (!v) return;
+            setCurrentTime(v.currentTime);
+            if (v.buffered.length > 0) {
+              setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+            }
+
+            if (
+              playerSession.mediaType === "tv" &&
+              autoSkipIntro &&
+              !introSkipped &&
+              v.currentTime >= Math.max(1, introWindow.start) &&
+              v.currentTime < introWindow.end - 3
+            ) {
+              performSkipIntro(introWindow.end);
+            }
+
+            const autoplayEnabled = settings?.autoplay_next_episode !== "false";
+            const creditsThreshold =
+              creditsStartSecs !== null
+                ? creditsStartSecs
+                : playerSession.mediaType === "tv" && v.duration > 600
+                ? Math.max(v.duration - 60, v.duration * 0.92)
+                : null;
+            const nearCredits =
+              autoSkipCredits &&
+              creditsThreshold !== null &&
+              v.currentTime >= creditsThreshold &&
+              creditsThreshold > 30;
+            const nearEnd = v.duration > 30 && v.duration - v.currentTime <= 15;
+            const atVeryEnd = v.duration > 30 && v.duration - v.currentTime <= 2;
+
+            if (autoplayEnabled && nextEpisodeInfo && !countdownCancelled) {
+              if (atVeryEnd) {
+                setCountdownSecs(0);
+              } else if (countdownSecs === null && (nearCredits || nearEnd)) {
+                setCountdownSecs(5);
+              }
+            }
+          }}
+          onLoadedMetadata={() => {
+            const v = videoRef.current;
+            if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+              const nextRatio = v.videoWidth / v.videoHeight;
+              if (Math.abs((videoAspectRef.current ?? 0) - nextRatio) > 0.02) {
+                videoAspectRef.current = nextRatio;
+                api.setPipAspectRatio(nextRatio).catch(() => {});
+              }
+            }
+          }}
+          onDurationChange={() => {
+            const v = videoRef.current;
+            if (v && Number.isFinite(v.duration)) {
+              setDuration(v.duration);
+            }
+            if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+              const nextRatio = v.videoWidth / v.videoHeight;
+              if (Math.abs((videoAspectRef.current ?? 0) - nextRatio) > 0.02) {
+                videoAspectRef.current = nextRatio;
+                api.setPipAspectRatio(nextRatio).catch(() => {});
+              }
+            }
+          }}
+          onEnded={() => {
+            saveProgress(duration);
+            if (
+              settings?.autoplay_next_episode !== "false" &&
+              nextEpisodeInfo &&
+              !countdownCancelled
+            ) {
+              setCountdownSecs(0);
+            }
+          }}
+          crossOrigin="anonymous"
+          className="w-full h-full bg-black object-contain"
+        >
+          {activeSource?.subtitles.map((sub, i) => (
+            <track
+              key={sub.url}
+              kind="subtitles"
+              src={sub.proxiedUrl}
+              srcLang={sub.lang}
+              label={sub.label}
+              default={i === 0 && settings?.default_subtitle_lang !== "off"}
+            />
+          ))}
+        </video>
+      ) : null}
+
+      {/* Netflix-style transparent click/hover capture surface over clean embed video */}
+      {isEmbedSource && !isPipMode && cleanEmbedHud && embedStreamStarted && !streamError && (
+        <div
+          onClick={() => {
+            if (openMenu) {
+              setOpenMenu(null);
+            } else {
+              togglePlay();
+            }
+          }}
+          onDoubleClick={toggleFullscreen}
+          onMouseMove={bumpControls}
+          className="absolute inset-0 z-10 cursor-pointer"
+        />
+      )}
+
+      {/* In-Player Season & Episode Selector Drawer (TV Shows) */}
+      {!isPipMode && playerSession.mediaType === "tv" && openMenu === "episodes" && (
+        <div className="absolute right-4 bottom-24 z-40 w-[340px] sm:w-[400px] max-h-[65vh] flex flex-col rounded-2xl bg-[#14141A]/96 backdrop-blur-xl border border-white/12 shadow-2xl overflow-hidden">
+          <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ListVideo className="w-4 h-4 text-red-500" />
+              <span className="text-sm font-bold text-white">Episodes</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {seasonsList.length > 0 && (
+                <select
+                  value={drawerSeason}
+                  onChange={(e) => setDrawerSeason(Number(e.target.value))}
+                  className="bg-white/10 border border-white/15 rounded-lg px-2.5 py-1 text-xs font-semibold text-white outline-none cursor-pointer"
+                >
+                  {seasonsList.map((s) => (
+                    <option
+                      key={s.seasonNumber}
+                      value={s.seasonNumber}
+                      className="bg-[#14141A] text-white"
+                    >
+                      {s.name || `Season ${s.seasonNumber}`}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                onClick={() => setOpenMenu(null)}
+                className="p-1 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+            {loadingEpisodes ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
+                <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                <span>Loading episodes...</span>
+              </div>
+            ) : drawerEpisodes.length === 0 ? (
+              <p className="py-8 text-center text-xs text-zinc-400">
+                No episodes found for Season {drawerSeason}.
+              </p>
+            ) : (
+              drawerEpisodes.map((ep, idx) => {
+                const isCurrent =
+                  drawerSeason === playerSession.season &&
+                  ep.episodeNumber === playerSession.episode;
+                const prog = showProgressMap[`${ep.seasonNumber}-${ep.episodeNumber}`];
+                const progPct =
+                  prog && prog.durationSecs > 0
+                    ? Math.min(100, Math.round((prog.positionSecs / prog.durationSecs) * 100))
+                    : 0;
+                const still = tmdbImageUrl(ep.stillPath, "w342");
+                const nextEpObj = drawerEpisodes[idx + 1];
+
+                return (
+                  <button
+                    key={ep.id}
+                    onClick={() => {
+                      saveProgress(duration > 0 ? duration : currentTime, duration);
+                      setOpenMenu(null);
+                      startPlayback({
+                        tmdbId: playerSession.tmdbId,
+                        mediaType: "tv",
+                        title: playerSession.title,
+                        season: ep.seasonNumber,
+                        episode: ep.episodeNumber,
+                        episodeTitle: ep.name,
+                        posterPath: playerSession.posterPath,
+                        backdropPath: playerSession.backdropPath,
+                        resumePositionSecs:
+                          prog && !prog.completed && prog.positionSecs > 5
+                            ? prog.positionSecs
+                            : 0,
+                        totalEpisodesInSeason: drawerEpisodes.length,
+                        nextEpisode: nextEpObj
+                          ? {
+                              season: nextEpObj.seasonNumber,
+                              episode: nextEpObj.episodeNumber,
+                              title: nextEpObj.name,
+                            }
+                          : null,
+                      });
+                    }}
+                    className={`w-full text-left flex gap-3 p-2 rounded-xl border transition-colors cursor-pointer ${
+                      isCurrent
+                        ? "bg-red-600/20 border-red-500/50"
+                        : "bg-white/4 hover:bg-white/10 border-white/6"
+                    }`}
+                  >
+                    <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                      {still ? (
+                        <img
+                          src={still}
+                          alt={ep.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[10px] text-zinc-500">
+                          S{ep.seasonNumber}E{ep.episodeNumber}
+                        </div>
+                      )}
+                      {progPct > 0 && (
+                        <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
+                          <div
+                            className="h-full bg-red-600"
+                            style={{ width: `${progPct}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white truncate">
+                          {ep.episodeNumber}. {ep.name}
+                        </span>
+                        {isCurrent && (
+                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white shrink-0">
+                            Playing
+                          </span>
+                        )}
+                        {!isCurrent && prog?.completed && (
+                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-400 line-clamp-2 leading-snug">
+                        {ep.overview || "No synopsis available."}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Styled Subtitle Overlay (native HLS/MP4 mode) */}
+      {!isEmbedSource && activeCueText && (
+        <div className="absolute bottom-24 inset-x-0 px-8 flex justify-center pointer-events-none z-20">
+          <div
+            className={`px-4 py-1.5 rounded-lg bg-black/75 text-white font-semibold text-center max-w-3xl leading-snug shadow-lg ${subtitleClass}`}
+            dangerouslySetInnerHTML={{
+              __html: activeCueText.replace(/\n/g, "<br/>"),
+            }}
+          />
+        </div>
+      )}
+
+      {/* Loading / Resolving / Buffering Spinner */}
+      {(resolvingStream || (!isEmbedSource && buffering) || (isEmbedSource && !embedUrl)) &&
+        !streamError && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20 gap-3">
+          <Loader2 className="w-12 h-12 text-red-600 animate-spin" />
+          <span className="text-xs font-medium text-zinc-300 bg-black/70 px-3 py-1 rounded-full">
+            {resolvingStream
+              ? "Checking all providers for best available stream..."
+              : "Loading stream..."}
+          </span>
+        </div>
+      )}
+
+      {/* Error State */}
+      {streamError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/85 z-30 p-6">
+          <div className="max-w-md bg-[#14141A] border border-red-500/30 rounded-2xl p-6 text-center space-y-4">
+            <AlertTriangle className="w-10 h-10 text-red-500 mx-auto" />
+            <h3 className="text-lg font-bold text-white">Playback Error</h3>
+            <p className="text-sm text-zinc-400">{streamError}</p>
+            <button
+              onClick={handleExit}
+              className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-semibold cursor-pointer"
+            >
+              Back to Browse
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Failover Toast */}
+      {failoverNotice && (
+        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-amber-500/20 border border-amber-400/40 backdrop-blur-md text-amber-200 text-xs font-semibold pointer-events-none">
+          {failoverNotice}
+        </div>
+      )}
+
+      {/* Slow Stream Quick-Switch Pill */}
+      {!isPipMode && slowStreamHint && !playing && activeSourceIndex + 1 < resolvedSources.length && (
+        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2 rounded-full bg-[#14141A]/95 border border-white/15 backdrop-blur-xl shadow-2xl">
+          <span className="text-xs text-zinc-300">Buffering or slow server?</span>
+          <button
+            onClick={() => {
+              setSlowStreamHint(false);
+              triggerFailover();
+            }}
+            className="px-3 py-1 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer transition-colors"
+          >
+            Switch to {resolvedSources[activeSourceIndex + 1].providerName} (
+            {resolvedSources[activeSourceIndex + 1].latencyMs}ms)
+          </button>
+        </div>
+      )}
+
+      {/* Skipped Intro + Undo Toast */}
+      {!isPipMode && introToast && (
+        <div className="absolute bottom-24 right-8 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#14141A]/95 border border-white/15 backdrop-blur-xl shadow-2xl">
+          <span className="text-xs font-semibold text-zinc-200">
+            Skipped Intro → {formatTime(introToast.targetPos)}
+            {introSourceLabel !== "Default" ? ` (${introSourceLabel})` : ""}
+          </span>
+          <button
+            onClick={undoSkipIntro}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/12 hover:bg-white/22 text-xs font-bold text-white cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            Undo
+          </button>
+        </div>
+      )}
+
+      {/* Manual Skip Intro Floating Button */}
+      {!isPipMode && showManualSkipIntro && !introToast && (
+        <button
+          onClick={() => performSkipIntro(introWindow.end)}
+          className="absolute bottom-24 right-8 z-30 flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white text-black font-bold text-sm hover:bg-zinc-200 shadow-2xl transition-transform hover:scale-105 cursor-pointer"
+        >
+          <span>Skip Intro</span>
+          <FastForward className="w-4 h-4 fill-black" />
+        </button>
+      )}
+
+      {/* Manual Skip Credits -> Next Episode Button */}
+      {!isPipMode && showSkipCredits && nextEpisodeInfo && (
+        <button
+          onClick={() => {
+            saveProgress(duration > 0 ? duration : currentTime, duration);
+            startPlayback({
+              tmdbId: playerSession.tmdbId,
+              mediaType: "tv",
+              title: playerSession.title,
+              season: nextEpisodeInfo.season,
+              episode: nextEpisodeInfo.episode,
+              episodeTitle: nextEpisodeInfo.title,
+              posterPath: playerSession.posterPath,
+              backdropPath: playerSession.backdropPath,
+              resumePositionSecs: 0,
+            });
+          }}
+          className="absolute bottom-24 right-8 z-30 flex items-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-2xl transition-transform hover:scale-105 cursor-pointer"
+        >
+          <SkipForward className="w-4 h-4 fill-white" />
+          <span>Skip Credits • Next Episode</span>
+        </button>
+      )}
+
+      {/* Auto-Next Episode Countdown Overlay */}
+      {!isPipMode && countdownSecs !== null && nextEpisodeInfo && (
+        <div className="absolute bottom-28 right-8 z-30 w-80 bg-[#14141A]/95 backdrop-blur-xl border border-white/15 rounded-2xl p-4 shadow-2xl space-y-3">
+          <p className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+            Next Episode in {countdownSecs}s
+          </p>
+          <p className="text-sm font-bold text-white truncate">
+            S{nextEpisodeInfo.season} E{nextEpisodeInfo.episode} •{" "}
+            {nextEpisodeInfo.title}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setCountdownSecs(0)}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-white text-black font-bold text-xs hover:bg-zinc-200 cursor-pointer"
+            >
+              <SkipForward className="w-3.5 h-3.5 fill-black" />
+              Play Now
+            </button>
+            <button
+              onClick={() => {
+                setCountdownSecs(null);
+                setCountdownCancelled(true);
+              }}
+              className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/18 text-zinc-200 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Minimalist Functional PiP Overlay (fades in smoothly on hover or pause) */}
+      {isPipMode && (
+        <>
+          {/* Top Draggable Hover Header */}
+          <div
+            data-tauri-drag-region
+            className={`absolute top-0 inset-x-0 z-30 h-9 px-2.5 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-center justify-between gap-2 transition-opacity duration-200 cursor-grab active:cursor-grabbing ${
+              !playing ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            }`}
+          >
+            <div
+              data-tauri-drag-region
+              className="flex items-center gap-1.5 min-w-0 flex-1 pointer-events-none"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
+              <span className="text-[11px] font-semibold text-white/95 truncate drop-shadow">
+                {playerSession.mediaType === "tv"
+                  ? `S${playerSession.season} E${playerSession.episode} • ${playerSession.title}`
+                  : playerSession.title}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {showManualSkipIntro && (
+                <button
+                  onClick={() => performSkipIntro(introWindow.end)}
+                  className="px-2 py-0.5 rounded-full bg-white text-black text-[10px] font-bold hover:bg-zinc-200 cursor-pointer flex items-center gap-1"
+                  title="Skip Intro"
+                >
+                  <FastForward className="w-2.5 h-2.5 fill-black" />
+                  Skip
+                </button>
+              )}
+              {playerSession.mediaType === "tv" && nextEpisodeInfo && (
+                <button
+                  onClick={() => {
+                    saveProgress(duration > 0 ? duration : currentTime, duration);
+                    startPlayback({
+                      tmdbId: playerSession.tmdbId,
+                      mediaType: "tv",
+                      title: playerSession.title,
+                      season: nextEpisodeInfo.season,
+                      episode: nextEpisodeInfo.episode,
+                      episodeTitle: nextEpisodeInfo.title,
+                      posterPath: playerSession.posterPath,
+                      backdropPath: playerSession.backdropPath,
+                      resumePositionSecs: 0,
+                    });
+                  }}
+                  className="p-1.5 rounded-full bg-black/55 hover:bg-red-600 text-white/90 hover:text-white transition-colors cursor-pointer"
+                  title={`Next: S${nextEpisodeInfo.season} E${nextEpisodeInfo.episode}`}
+                >
+                  <SkipForward className="w-3 h-3 fill-current" />
+                </button>
+              )}
+              <button
+                onClick={() => api.setPipMode(false).catch(() => {})}
+                className="p-1.5 rounded-full bg-black/55 hover:bg-white/20 text-white/90 hover:text-white transition-colors cursor-pointer"
+                title="Expand to App (Alt+Shift+Z)"
+              >
+                <Maximize2 className="w-3 h-3" />
+              </button>
+              <button
+                onClick={handleExit}
+                className="p-1.5 rounded-full bg-black/55 hover:bg-red-600 text-white/90 hover:text-white transition-colors cursor-pointer"
+                title="Close Player & Restore App"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Compact PiP Up-Next Pill */}
+          {countdownSecs !== null && nextEpisodeInfo && (
+            <div className="absolute bottom-12 right-2.5 z-30 flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#14141A]/95 border border-white/15 backdrop-blur-md shadow-xl">
+              <span className="text-[10px] font-semibold text-zinc-200">
+                Next S{nextEpisodeInfo.season}E{nextEpisodeInfo.episode} ({countdownSecs}s)
+              </span>
+              <button
+                onClick={() => setCountdownSecs(0)}
+                className="px-2 py-0.5 rounded-full bg-white text-black text-[10px] font-bold hover:bg-zinc-200 cursor-pointer"
+              >
+                Play
+              </button>
+              <button
+                onClick={() => {
+                  setCountdownSecs(null);
+                  setCountdownCancelled(true);
+                }}
+                className="p-0.5 text-zinc-400 hover:text-white cursor-pointer"
+                title="Cancel Auto-Next"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          {/* Bottom Floating Control Pill */}
+          <div
+            className={`absolute bottom-3 inset-x-0 z-30 flex justify-center pointer-events-none transition-opacity duration-200 ${
+              !playing ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            }`}
+          >
+            <div className="pointer-events-auto flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/80 backdrop-blur-md border border-white/15 shadow-2xl">
+              <button
+                onClick={() => seekBy(-10)}
+                className="p-1.5 rounded-full hover:bg-white/15 text-zinc-200 cursor-pointer"
+                title="Rewind 10s"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={togglePlay}
+                className="w-7 h-7 rounded-full bg-white text-black hover:bg-zinc-200 flex items-center justify-center cursor-pointer"
+                title={playing ? "Pause (Space)" : "Play (Space)"}
+              >
+                {playing ? (
+                  <Pause className="w-3.5 h-3.5 fill-black" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-black ml-0.5" />
+                )}
+              </button>
+              <button
+                onClick={() => seekBy(10)}
+                className="p-1.5 rounded-full hover:bg-white/15 text-zinc-200 cursor-pointer"
+                title="Forward 10s"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={toggleMute}
+                className="p-1.5 rounded-full hover:bg-white/15 text-zinc-200 cursor-pointer"
+                title={muted ? "Unmute (M)" : "Mute (M)"}
+              >
+                {muted ? (
+                  <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  const cycle = [1, 1.25, 1.5, 2, 0.75];
+                  const idx = cycle.indexOf(playbackRate);
+                  const next = cycle[(idx + 1) % cycle.length];
+                  changeSpeed(next);
+                }}
+                className="px-1.5 py-0.5 rounded-full hover:bg-white/15 text-[10px] font-bold text-zinc-200 cursor-pointer tabular-nums"
+                title="Cycle Playback Speed"
+              >
+                {playbackRate}x
+              </button>
+              {duration > 0 && (
+                <span className="px-1.5 text-[10px] font-mono text-zinc-300 tabular-nums">
+                  {formatTime(currentTime)}/{formatTime(duration)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Edge-to-edge Hairline Bottom Progress Strip */}
+          {duration > 0 && (
+            <div className="absolute inset-x-0 bottom-0 z-30 h-[3px] group-hover:h-[5px] transition-all bg-white/15">
+              <div
+                className="h-full bg-[#E50914] transition-all"
+                style={{ width: `${progressPct}%` }}
+              />
+              <input
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.5}
+                value={currentTime}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  if (isEmbedSource) {
+                    sendEmbedCommand(`seek${Math.floor(val)}`);
+                    embedProgressRef.current.position = val;
+                  } else if (videoRef.current) {
+                    videoRef.current.currentTime = val;
+                  }
+                  setCurrentTime(val);
+                }}
+                aria-label="PiP Seek"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Custom Netflix Bottom HUD (active on Native HLS/MP4 AND Clean-HUD Embeds like PrimeWire) */}
+      {!isPipMode && (!isEmbedSource || (cleanEmbedHud && embedStreamStarted)) && (
+        <div
+          className={`absolute inset-x-0 bottom-0 z-20 px-6 pb-5 pt-16 bg-gradient-to-t from-black/95 via-black/70 to-transparent transition-opacity duration-300 ${
+            controlsVisible || !playing || openMenu
+              ? "opacity-100"
+              : "opacity-0 pointer-events-none"
+          }`}
+        >
+          {/* Seek Bar with buffered-range indicator */}
+          <div className="mb-3">
+            <div className="relative h-1.5 hover:h-2.5 transition-all rounded-full bg-white/20 cursor-pointer group/seek">
+              <div
+                className="absolute inset-y-0 left-0 rounded-full bg-white/35 transition-all"
+                style={{ width: `${bufferedPct}%` }}
+              />
+              <div
+                className="absolute inset-y-0 left-0 rounded-full bg-[#E50914] transition-all"
+                style={{ width: `${progressPct}%` }}
+              />
+              <input
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.1}
+                value={currentTime}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  if (isEmbedSource) {
+                    sendEmbedCommand(`seek${Math.floor(val)}`);
+                    embedProgressRef.current.position = val;
+                  } else if (videoRef.current) {
+                    videoRef.current.currentTime = val;
+                  }
+                  setCurrentTime(val);
+                  bumpControls();
+                }}
+                aria-label="Seek timeline"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          {/* Controls row */}
+          <div className="flex items-center justify-between gap-4">
+            {/* Left controls */}
+            <div className="flex items-center gap-3">
+              <button
+                onClick={togglePlay}
+                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
+                title={playing ? "Pause (Space)" : "Play (Space)"}
+              >
+                {playing ? (
+                  <Pause className="w-5 h-5" />
+                ) : (
+                  <Play className="w-5 h-5 fill-current" />
+                )}
+              </button>
+
+              <button
+                onClick={() => seekBy(-10)}
+                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                title="Rewind 10s (Left Arrow)"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={() => seekBy(10)}
+                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                title="Forward 10s (Right Arrow)"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+
+              {/* Volume */}
+              <div className="flex items-center gap-2 ml-1">
+                <button
+                  onClick={toggleMute}
+                  className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                  title="Mute / Unmute (M)"
+                >
+                  {muted || volume === 0 ? (
+                    <VolumeX className="w-4 h-4" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (isEmbedSource) {
+                      sendEmbedCommand("volume", v);
+                    } else if (videoRef.current) {
+                      videoRef.current.volume = v;
+                      videoRef.current.muted = v === 0;
+                    }
+                    setVolume(v);
+                    setMuted(v === 0);
+                  }}
+                  aria-label="Volume"
+                  className="w-20 accent-[#E50914] cursor-pointer"
+                />
+              </div>
+
+              <span className="text-xs font-mono text-zinc-300 ml-2">
+                {formatTime(currentTime)} / {formatTime(duration)}
+              </span>
+            </div>
+
+            {/* Right controls */}
+            <div className="flex items-center gap-2 relative">
+              {playerSession.mediaType === "tv" && !introSkipped && (
+                <button
+                  onClick={() => performSkipIntro(introWindow.end)}
+                  className="h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  title={`Skip Intro to ${formatTime(introWindow.end)} (${introSourceLabel})`}
+                >
+                  <FastForward className="w-4 h-4" />
+                  <span className="hidden md:inline">Skip Intro</span>
+                </button>
+              )}
+              {playerSession.mediaType === "tv" && nextEpisodeInfo && (
+                <button
+                  onClick={() => {
+                    saveProgress(duration > 0 ? duration : currentTime, duration);
+                    startPlayback({
+                      tmdbId: playerSession.tmdbId,
+                      mediaType: "tv",
+                      title: playerSession.title,
+                      season: nextEpisodeInfo.season,
+                      episode: nextEpisodeInfo.episode,
+                      episodeTitle: nextEpisodeInfo.title,
+                      posterPath: playerSession.posterPath,
+                      backdropPath: playerSession.backdropPath,
+                      resumePositionSecs: 0,
+                    });
+                  }}
+                  className="h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  title={`Next: S${nextEpisodeInfo.season} E${nextEpisodeInfo.episode}`}
+                >
+                  <SkipForward className="w-4 h-4" />
+                  <span className="hidden md:inline">Next Ep</span>
+                </button>
+              )}
+              {/* Episodes & Seasons Selector (TV Shows) */}
+              {playerSession.mediaType === "tv" && (
+                <button
+                  onClick={() => {
+                    setDrawerSeason(playerSession.season || 1);
+                    setOpenMenu((m) => (m === "episodes" ? null : "episodes"));
+                  }}
+                  className={`h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                    openMenu === "episodes" ? "text-red-400" : "text-zinc-200"
+                  }`}
+                  title="Seasons & Episodes"
+                >
+                  <ListVideo className="w-4 h-4" />
+                  Episodes
+                </button>
+              )}
+              {/* Speed */}
+              <div className="relative">
+                <button
+                  onClick={() => setOpenMenu((m) => (m === "speed" ? null : "speed"))}
+                  className="h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  title="Playback speed"
+                >
+                  <Gauge className="w-4 h-4" />
+                  {playbackRate}x
+                </button>
+                {openMenu === "speed" && (
+                  <div className="absolute bottom-11 right-0 w-28 rounded-xl bg-[#14141A]/95 border border-white/10 p-1.5 shadow-2xl">
+                    {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((rate) => (
+                      <button
+                        key={rate}
+                        onClick={() => changeSpeed(rate)}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                          playbackRate === rate
+                            ? "bg-[#E50914] text-white font-semibold"
+                            : "text-zinc-300 hover:bg-white/10"
+                        }`}
+                      >
+                        {rate}x
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Subtitles & Audio */}
+              {!isEmbedSource && (
+              <div className="relative">
+                <button
+                  onClick={() =>
+                    setOpenMenu((m) => (m === "subtitles" ? null : "subtitles"))
+                  }
+                  className={`h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                    selectedSubtitle >= 0 ? "text-white" : "text-zinc-300"
+                  }`}
+                  title="Subtitles & Audio (C)"
+                >
+                  <Captions className="w-4 h-4" />
+                  Subs / Audio
+                </button>
+                {openMenu === "subtitles" && (
+                  <div className="absolute bottom-11 right-0 w-72 rounded-xl bg-[#14141A]/95 border border-white/10 p-3 shadow-2xl space-y-3">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">
+                        Subtitles
+                      </p>
+                      <div className="max-h-32 overflow-y-auto space-y-1">
+                        <button
+                          onClick={() => {
+                            setSelectedSubtitle(-1);
+                            if (hlsRef.current) hlsRef.current.subtitleTrack = -1;
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                            selectedSubtitle === -1
+                              ? "bg-[#E50914] text-white font-semibold"
+                              : "text-zinc-300 hover:bg-white/10"
+                          }`}
+                        >
+                          Off
+                        </button>
+                        {subtitleTracks.map((t) => (
+                          <button
+                            key={t.index}
+                            onClick={() => {
+                              setSelectedSubtitle(t.index);
+                              if (hlsRef.current) {
+                                hlsRef.current.subtitleTrack = t.index;
+                              } else if (videoRef.current) {
+                                const textTracks = videoRef.current.textTracks;
+                                for (let i = 0; i < textTracks.length; i++) {
+                                  textTracks[i].mode =
+                                    i === t.index ? "showing" : "disabled";
+                                }
+                              }
+                            }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                              selectedSubtitle === t.index
+                                ? "bg-[#E50914] text-white font-semibold"
+                                : "text-zinc-300 hover:bg-white/10"
+                            }`}
+                          >
+                            {t.label} ({t.lang})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {audioTracks.length > 0 && (
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">
+                          Audio Track
+                        </p>
+                        <div className="max-h-24 overflow-y-auto space-y-1">
+                          {audioTracks.map((t) => (
+                            <button
+                              key={t.index}
+                              onClick={() => {
+                                setSelectedAudio(t.index);
+                                if (hlsRef.current) {
+                                  hlsRef.current.audioTrack = t.index;
+                                }
+                              }}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                                selectedAudio === t.index
+                                  ? "bg-[#E50914] text-white font-semibold"
+                                  : "text-zinc-300 hover:bg-white/10"
+                              }`}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Subtitle size & delay */}
+                    <div className="pt-2 border-t border-white/10 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-zinc-400">Size</span>
+                        <div className="flex gap-1">
+                          {(["sm", "md", "lg"] as const).map((sz) => (
+                            <button
+                              key={sz}
+                              onClick={() => setSubtitleSize(sz)}
+                              className={`px-2 py-0.5 rounded text-[11px] uppercase cursor-pointer ${
+                                subtitleSize === sz
+                                  ? "bg-white text-black font-bold"
+                                  : "bg-white/10 text-zinc-300"
+                              }`}
+                            >
+                              {sz}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-zinc-400">
+                          Delay ({subtitleDelay > 0 ? `+${subtitleDelay}` : subtitleDelay}s)
+                        </span>
+                        <div className="flex gap-1">
+                          <button
+                            onClick={() => setSubtitleDelay((d) => Number((d - 0.5).toFixed(1)))}
+                            className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                          >
+                            -0.5s
+                          </button>
+                          <button
+                            onClick={() => setSubtitleDelay((d) => Number((d + 0.5).toFixed(1)))}
+                            className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                          >
+                            +0.5s
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+              )}
+
+              {/* Quality selector */}
+              {qualities.length > 0 && (
+                <div className="relative">
+                  <button
+                    onClick={() =>
+                      setOpenMenu((m) => (m === "quality" ? null : "quality"))
+                    }
+                    className="h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold text-zinc-200 cursor-pointer"
+                    title="Video Quality"
+                  >
+                    <Settings2 className="w-4 h-4" />
+                    {selectedQuality === -1
+                      ? "Auto"
+                      : qualities.find((q) => q.index === selectedQuality)?.label || "Auto"}
+                  </button>
+                  {openMenu === "quality" && (
+                    <div className="absolute bottom-11 right-0 w-36 rounded-xl bg-[#14141A]/95 border border-white/10 p-1.5 shadow-2xl">
+                      <button
+                        onClick={() => {
+                          setSelectedQuality(-1);
+                          if (hlsRef.current) hlsRef.current.currentLevel = -1;
+                          setOpenMenu(null);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                          selectedQuality === -1
+                            ? "bg-[#E50914] text-white font-semibold"
+                            : "text-zinc-300 hover:bg-white/10"
+                        }`}
+                      >
+                        Auto (ABR)
+                      </button>
+                      {qualities.map((q) => (
+                        <button
+                          key={q.index}
+                          onClick={() => {
+                            setSelectedQuality(q.index);
+                            if (hlsRef.current) {
+                              hlsRef.current.currentLevel = q.index;
+                            }
+                            setOpenMenu(null);
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                            selectedQuality === q.index
+                              ? "bg-[#E50914] text-white font-semibold"
+                              : "text-zinc-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Picture in Picture */}
+              <button
+                onClick={togglePiP}
+                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                title="Picture in Picture"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+
+              {/* Fullscreen */}
+              <button
+                onClick={toggleFullscreen}
+                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                title="Fullscreen (F)"
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-4 h-4" />
+                ) : (
+                  <Maximize className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      </div>
+    </div>
+  );
+}
