@@ -52,9 +52,11 @@ interface AppState {
   resolvingStream: boolean;
   streamError: string | null;
   isPipMode: boolean;
+  isMobileMiniPlayer: boolean;
 
   setActiveTab: (tab: ActiveTab) => void;
   setIsPipMode: (enabled: boolean) => void;
+  setIsMobileMiniPlayer: (enabled: boolean) => void;
   openDetails: (id: number, mediaType: MediaType) => void;
   closeDetails: () => void;
   setSearchOpen: (open: boolean) => void;
@@ -104,9 +106,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   resolvingStream: false,
   streamError: null,
   isPipMode: false,
+  isMobileMiniPlayer: false,
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setIsPipMode: (enabled) => set({ isPipMode: enabled }),
+  setIsMobileMiniPlayer: (enabled) => set({ isMobileMiniPlayer: enabled }),
   openDetails: (id, mediaType) => set({ selectedMedia: { id, mediaType } }),
   closeDetails: () => set({ selectedMedia: null }),
   setSearchOpen: (open) => set({ searchOpen: open }),
@@ -252,6 +256,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeSourceIndex: 0,
       resolvingStream: !(session.directSources && session.directSources.length > 0),
       streamError: null,
+      isMobileMiniPlayer: false,
     });
   },
 
@@ -264,6 +269,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       resolvingStream: false,
       streamError: null,
       isPipMode: false,
+      isMobileMiniPlayer: false,
     });
     if (wasPip) {
       api.setPipMode(false).catch(() => {});

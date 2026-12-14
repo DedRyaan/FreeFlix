@@ -5,9 +5,14 @@ export interface FreeFlixAndroidBridge {
   setPlaybackState?: (playing: boolean, aspectWidth: number, aspectHeight: number) => void;
   enterFullscreenLandscape?: () => void;
   enterPortraitPlayer?: () => void;
+  exitFullscreenToBrowse?: () => void;
   exitPlayer?: () => void;
   finishApp?: () => void;
   openExternalUrl?: (url: string) => void;
+  getMediaVolume?: () => number;
+  setMediaVolume?: (level: number) => number;
+  getScreenBrightness?: () => number;
+  setScreenBrightness?: (level: number) => number;
 }
 
 declare const __FREEFLIX_ANDROID_BUILD__: boolean | undefined;
@@ -142,6 +147,22 @@ export function enterAndroidPortraitPlayer(): void {
   }
 }
 
+export function exitAndroidFullscreenToBrowse(): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.FreeFlixAndroid?.exitFullscreenToBrowse) {
+      window.FreeFlixAndroid.exitFullscreenToBrowse();
+      return;
+    }
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    screen.orientation?.unlock?.();
+  } catch {
+    // Ignore
+  }
+}
+
 export function exitAndroidPlayerMode(): void {
   if (typeof window === "undefined") return;
   try {
@@ -155,5 +176,59 @@ export function exitAndroidPlayerMode(): void {
     screen.orientation?.unlock?.();
   } catch {
     // Ignore
+  }
+}
+
+export function hasNativeMediaVolume(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.FreeFlixAndroid?.setMediaVolume === "function"
+  );
+}
+
+export function getAndroidMediaVolume(): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.FreeFlixAndroid?.getMediaVolume?.();
+    return typeof val === "number" && Number.isFinite(val) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAndroidMediaVolume(level: number): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.FreeFlixAndroid?.setMediaVolume?.(level);
+    return typeof val === "number" && Number.isFinite(val) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasNativeScreenBrightness(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.FreeFlixAndroid?.setScreenBrightness === "function"
+  );
+}
+
+export function getAndroidScreenBrightness(): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.FreeFlixAndroid?.getScreenBrightness?.();
+    return typeof val === "number" && Number.isFinite(val) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAndroidScreenBrightness(level: number): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.FreeFlixAndroid?.setScreenBrightness?.(level);
+    return typeof val === "number" && Number.isFinite(val) ? val : null;
+  } catch {
+    return null;
   }
 }

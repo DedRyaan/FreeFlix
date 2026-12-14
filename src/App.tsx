@@ -13,7 +13,7 @@ import { SearchModal } from "./components/SearchModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { HeroSkeleton, RowSkeleton } from "./components/Skeletons";
 import { VideoPlayerModal } from "./components/VideoPlayerModal";
-import { exitAndroidPlayerMode } from "./lib/androidBridge";
+import { exitAndroidFullscreenToBrowse } from "./lib/androidBridge";
 import { useAppStore } from "./store/useAppStore";
 import type { MediaItem } from "./types/media";
 
@@ -36,6 +36,8 @@ export default function App() {
     playerSession,
     closePlayer,
     isPipMode,
+    isMobileMiniPlayer,
+    setIsMobileMiniPlayer,
   } = useAppStore();
 
   useEffect(() => {
@@ -45,7 +47,7 @@ export default function App() {
   // Android hardware/gesture Back button integration
   useEffect(() => {
     window.__freeflixCanGoBack = Boolean(
-      playerSession ||
+      (playerSession && !isMobileMiniPlayer) ||
         selectedMedia ||
         searchOpen ||
         settingsOpen ||
@@ -54,9 +56,17 @@ export default function App() {
 
     const onAndroidBack = () => {
       const st = useAppStore.getState();
-      if (st.playerSession) {
-        exitAndroidPlayerMode();
-        st.closePlayer();
+      if (st.playerSession && !st.isMobileMiniPlayer) {
+        if (st.selectedMedia || st.searchOpen || st.settingsOpen) {
+          // If somehow a modal is layered, dismiss modal first
+          if (st.searchOpen) st.setSearchOpen(false);
+          else if (st.settingsOpen) st.setSettingsOpen(false);
+          else if (st.selectedMedia) st.closeDetails();
+          return;
+        }
+        // Standard mobile convention: Back from fullscreen docks into the in-app Mini-Player
+        st.setIsMobileMiniPlayer(true);
+        exitAndroidFullscreenToBrowse();
       } else if (st.searchOpen) {
         st.setSearchOpen(false);
       } else if (st.settingsOpen) {
@@ -74,6 +84,7 @@ export default function App() {
     };
   }, [
     playerSession,
+    isMobileMiniPlayer,
     selectedMedia,
     searchOpen,
     settingsOpen,
@@ -83,6 +94,7 @@ export default function App() {
     setSettingsOpen,
     closeDetails,
     closePlayer,
+    setIsMobileMiniPlayer,
   ]);
 
   // Global PiP + Tray Mode sync (Alt+Shift+Z, tray icon, single-instance relaunch, Android native PiP)

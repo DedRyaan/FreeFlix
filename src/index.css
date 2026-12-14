@@ -50,3 +50,37 @@ video::cue {
   color: transparent;
   background: transparent;
 }
+
+@keyframes freeflixSeekFade {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1.01);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+.animate-seek-feedback {
+  animation: freeflixSeekFade 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes freeflixHudPop {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-hud-pop {
+  animation: freeflixHudPop 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

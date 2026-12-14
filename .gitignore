@@ -6,7 +6,7 @@ dist-ssr/
 
 # Rust / Tauri Build Artifacts
 src-tauri/target/
-src-tauri/gen/schemas/
+src-tauri/gen/
 
 # Secrets, Keys & Local Databases
 *.key

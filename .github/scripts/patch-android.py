@@ -20,7 +20,13 @@ def patch_manifest() -> None:
     with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
         xml = f.read()
 
-    if "usesCleartextTraffic" not in xml:
+    if "usesCleartextTraffic" in xml:
+        xml = re.sub(
+            r'android:usesCleartextTraffic="[^"]*"',
+            'android:usesCleartextTraffic="true"',
+            xml,
+        )
+    else:
         xml = xml.replace(
             "<application",
             '<application android:usesCleartextTraffic="true"',
@@ -86,15 +92,19 @@ def patch_main_activity() -> None:
 
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Rational
+import kotlin.math.roundToInt
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -190,6 +200,16 @@ class MainActivity : TauriActivity() {{
     attachBridgeTo(webView)
   }}
 
+  override fun onPause() {{
+    super.onPause()
+    val inPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else isInPipMode
+    if (inPip) {{
+      // WryActivity.onPause() pauses WebView timers & media; keep playback alive inside Android PiP
+      attachedWebView?.onResume()
+      attachedWebView?.resumeTimers()
+    }}
+  }}
+
   override fun onResume() {{
     super.onResume()
     attachBridgeIfNeeded()
@@ -222,6 +242,8 @@ class MainActivity : TauriActivity() {{
     if (isInPictureInPictureMode) {{
       isImmersivePlayer = true
       applySystemBarVisibility(hide = true)
+      attachedWebView?.onResume()
+      attachedWebView?.resumeTimers()
     }} else if (isPlayerActive) {{
       val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
       isImmersivePlayer = isLandscape
@@ -277,8 +299,6 @@ class MainActivity : TauriActivity() {{
     return try {{
       pipAspectWidth = if (aspectW > 0) aspectW else 16
       pipAspectHeight = if (aspectH > 0) aspectH else 9
-      isImmersivePlayer = true
-      applySystemBarVisibility(hide = true)
       val builder = PictureInPictureParams.Builder()
         .setAspectRatio(clampedAspectRational(pipAspectWidth, pipAspectHeight))
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
@@ -481,6 +501,73 @@ class MainActivity : TauriActivity() {{
     }}
 
     @JavascriptInterface
+    fun exitFullscreenToBrowse() {{
+      runOnUiThread {{
+        if (customFullscreenContainer != null) {{
+          hideFullscreenCustomView()
+        }}
+        isPlayerActive = true
+        isImmersivePlayer = false
+        window.attributes = window.attributes.apply {{
+          screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }}
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        applySystemBarVisibility(hide = false)
+      }}
+    }}
+
+    @JavascriptInterface
+    fun getMediaVolume(): Float {{
+      return try {{
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
+        curVol.toFloat() / maxVol.toFloat()
+      }} catch (_: Exception) {{
+        1.0f
+      }}
+    }}
+
+    @JavascriptInterface
+    fun setMediaVolume(level: Float): Float {{
+      val clamped = level.coerceIn(0.0f, 1.0f)
+      return try {{
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val target = (clamped * maxVol).roundToInt().coerceIn(0, maxVol)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        target.toFloat() / maxVol.toFloat()
+      }} catch (_: Exception) {{
+        clamped
+      }}
+    }}
+
+    @JavascriptInterface
+    fun getScreenBrightness(): Float {{
+      val cur = window.attributes.screenBrightness
+      if (cur >= 0.0f) {{
+        return cur.coerceIn(0.01f, 1.0f)
+      }}
+      return try {{
+        val sys = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        (sys.toFloat() / 255.0f).coerceIn(0.01f, 1.0f)
+      }} catch (_: Exception) {{
+        0.5f
+      }}
+    }}
+
+    @JavascriptInterface
+    fun setScreenBrightness(level: Float): Float {{
+      val clamped = level.coerceIn(0.01f, 1.0f)
+      runOnUiThread {{
+        window.attributes = window.attributes.apply {{
+          screenBrightness = clamped
+        }}
+      }}
+      return clamped
+    }}
+
+    @JavascriptInterface
     fun exitPlayer() {{
       runOnUiThread {{
         if (customFullscreenContainer != null) {{
@@ -490,6 +577,9 @@ class MainActivity : TauriActivity() {{
         isPlaybackPlaying = false
         isImmersivePlayer = false
         isInPipMode = false
+        window.attributes = window.attributes.apply {{
+          screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canEnterPip()) {{
           try {{
             setPictureInPictureParams(

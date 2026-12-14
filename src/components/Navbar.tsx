@@ -20,6 +20,7 @@ export function Navbar() {
     settings,
     playerSession,
     isPipMode,
+    isMobileMiniPlayer,
   } = useAppStore();
   const [scrolled, setScrolled] = useState(false);
   const isTouchUi = isTouchPhoneViewport();
@@ -30,7 +31,7 @@ export function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  if (playerSession || isPipMode) {
+  if ((playerSession && !isMobileMiniPlayer) || isPipMode) {
     return null;
   }
 
