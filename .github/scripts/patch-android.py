@@ -40,6 +40,13 @@ def patch_manifest() -> None:
             1,
         )
 
+    if "android:supportsPictureInPicture=" not in xml:
+        xml = xml.replace(
+            "<activity",
+            '<activity android:supportsPictureInPicture="true"',
+            1,
+        )
+
     if "android:windowSoftInputMode=" not in xml:
         xml = xml.replace(
             "<activity",
@@ -78,13 +85,16 @@ def patch_main_activity() -> None:
     kt_source = f"""{pkg_line}
 
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -103,6 +113,10 @@ class MainActivity : TauriActivity() {{
   private var attachedWebView: WebView? = null
   private var isImmersivePlayer: Boolean = false
   private var isPlayerActive: Boolean = false
+  private var isInPipMode: Boolean = false
+  private var isPlaybackPlaying: Boolean = false
+  private var pipAspectWidth: Int = 16
+  private var pipAspectHeight: Int = 9
   private var customFullscreenContainer: FrameLayout? = null
   private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -127,7 +141,7 @@ class MainActivity : TauriActivity() {{
 
     findViewById<View>(android.R.id.content)?.let {{ contentRoot ->
       ViewCompat.setOnApplyWindowInsetsListener(contentRoot) {{ view, insets ->
-        if (isImmersivePlayer || customFullscreenContainer != null) {{
+        if (isImmersivePlayer || isInPipMode || customFullscreenContainer != null) {{
           view.setPadding(0, 0, 0, 0)
         }} else {{
           val bars = insets.getInsets(
@@ -179,21 +193,55 @@ class MainActivity : TauriActivity() {{
   override fun onResume() {{
     super.onResume()
     attachBridgeIfNeeded()
-    if (isImmersivePlayer || customFullscreenContainer != null) {{
+    if (isImmersivePlayer || isInPipMode || customFullscreenContainer != null) {{
       applySystemBarVisibility(hide = true)
     }}
   }}
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {{
     super.onWindowFocusChanged(hasFocus)
-    if (hasFocus && (isImmersivePlayer || customFullscreenContainer != null)) {{
+    if (hasFocus && (isImmersivePlayer || isInPipMode || customFullscreenContainer != null)) {{
       applySystemBarVisibility(hide = true)
+    }}
+  }}
+
+  override fun onUserLeaveHint() {{
+    super.onUserLeaveHint()
+    if (isPlayerActive && isPlaybackPlaying && !isInPipMode && canEnterPip()) {{
+      triggerNativePip(pipAspectWidth, pipAspectHeight)
+    }}
+  }}
+
+  @Suppress("DEPRECATION")
+  override fun onPictureInPictureModeChanged(
+    isInPictureInPictureMode: Boolean,
+    newConfig: Configuration
+  ) {{
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    isInPipMode = isInPictureInPictureMode
+    if (isInPictureInPictureMode) {{
+      isImmersivePlayer = true
+      applySystemBarVisibility(hide = true)
+    }} else if (isPlayerActive) {{
+      val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+      isImmersivePlayer = isLandscape
+      applySystemBarVisibility(hide = isLandscape)
+    }} else {{
+      isImmersivePlayer = false
+      applySystemBarVisibility(hide = false)
+    }}
+    attachedWebView?.post {{
+      val flag = if (isInPictureInPictureMode) "true" else "false"
+      attachedWebView?.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('freeflix:pip-changed', {{ detail: {{ isPip: $flag }} }}));",
+        null
+      )
     }}
   }}
 
   override fun onConfigurationChanged(newConfig: Configuration) {{
     super.onConfigurationChanged(newConfig)
-    if (customFullscreenContainer != null) {{
+    if (isInPipMode || customFullscreenContainer != null) {{
       applySystemBarVisibility(hide = true)
     }} else if (isPlayerActive) {{
       val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -205,6 +253,40 @@ class MainActivity : TauriActivity() {{
         "window.dispatchEvent(new Event('resize')); window.dispatchEvent(new Event('orientationchange'));",
         null
       )
+    }}
+  }}
+
+  private fun canEnterPip(): Boolean {{
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+      packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+  }}
+
+  private fun clampedAspectRational(w: Int, h: Int): Rational {{
+    val safeW = if (w > 0) w else 16
+    val safeH = if (h > 0) h else 9
+    val raw = safeW.toDouble() / safeH.toDouble()
+    // Android enforces PiP Rational bounds strictly between 1/2.39 and 2.39/1
+    val clamped = raw.coerceIn(0.45, 2.35)
+    return Rational((clamped * 1000.0).toInt(), 1000)
+  }}
+
+  private fun triggerNativePip(aspectW: Int, aspectH: Int): Boolean {{
+    if (!canEnterPip() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {{
+      return false
+    }}
+    return try {{
+      pipAspectWidth = if (aspectW > 0) aspectW else 16
+      pipAspectHeight = if (aspectH > 0) aspectH else 9
+      isImmersivePlayer = true
+      applySystemBarVisibility(hide = true)
+      val builder = PictureInPictureParams.Builder()
+        .setAspectRatio(clampedAspectRational(pipAspectWidth, pipAspectHeight))
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+        builder.setSeamlessResizeEnabled(true)
+      }}
+      enterPictureInPictureMode(builder.build())
+    }} catch (_: Exception) {{
+      false
     }}
   }}
 
@@ -327,6 +409,40 @@ class MainActivity : TauriActivity() {{
     fun isAndroid(): Boolean = true
 
     @JavascriptInterface
+    fun supportsPip(): Boolean = canEnterPip()
+
+    @JavascriptInterface
+    fun enterPipMode(aspectWidth: Int, aspectHeight: Int): Boolean {{
+      var started = false
+      runOnUiThread {{
+        isPlayerActive = true
+        started = triggerNativePip(aspectWidth, aspectHeight)
+      }}
+      return started || canEnterPip()
+    }}
+
+    @JavascriptInterface
+    fun setPlaybackState(playing: Boolean, aspectWidth: Int, aspectHeight: Int) {{
+      runOnUiThread {{
+        isPlaybackPlaying = playing
+        if (aspectWidth > 0 && aspectHeight > 0) {{
+          pipAspectWidth = aspectWidth
+          pipAspectHeight = aspectHeight
+        }}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canEnterPip() && isPlayerActive) {{
+          try {{
+            val params = PictureInPictureParams.Builder()
+              .setAspectRatio(clampedAspectRational(pipAspectWidth, pipAspectHeight))
+              .setAutoEnterEnabled(playing)
+              .setSeamlessResizeEnabled(true)
+              .build()
+            setPictureInPictureParams(params)
+          }} catch (_: Exception) {{}}
+        }}
+      }}
+    }}
+
+    @JavascriptInterface
     fun enterFullscreenLandscape() {{
       runOnUiThread {{
         isPlayerActive = true
@@ -371,7 +487,18 @@ class MainActivity : TauriActivity() {{
           hideFullscreenCustomView()
         }}
         isPlayerActive = false
+        isPlaybackPlaying = false
         isImmersivePlayer = false
+        isInPipMode = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canEnterPip()) {{
+          try {{
+            setPictureInPictureParams(
+              PictureInPictureParams.Builder()
+                .setAutoEnterEnabled(false)
+                .build()
+            )
+          }} catch (_: Exception) {{}}
+        }}
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         applySystemBarVisibility(hide = false)
@@ -401,54 +528,6 @@ class MainActivity : TauriActivity() {{
     with open(kt_path, "w", encoding="utf-8") as f:
         f.write(kt_source)
     print(f"Patched {kt_path}")
-
-
-def patch_web_chrome_client() -> None:
-    try:
-        chrome_path = find_kotlin_file("RustWebChromeClient.kt")
-    except FileNotFoundError as exc:
-        print(f"Skipping RustWebChromeClient patch: {exc}")
-        return
-
-    with open(chrome_path, "r", encoding="utf-8") as f:
-        src = f.read()
-
-    new_show = """  override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-    if (activity is MainActivity) {
-      activity.showFullscreenCustomView(view, callback)
-      return
-    }
-    callback.onCustomViewHidden()
-    super.onShowCustomView(view, callback)
-  }"""
-
-    new_hide = """  override fun onHideCustomView() {
-    if (activity is MainActivity) {
-      activity.hideFullscreenCustomView()
-      return
-    }
-    super.onHideCustomView()
-  }"""
-
-    patched = re.sub(
-        r"  override fun onShowCustomView\(view: View, callback: CustomViewCallback\) \{[\s\S]*?\n  \}",
-        new_show,
-        src,
-        count=1,
-    )
-    patched = re.sub(
-        r"  override fun onHideCustomView\(\) \{[\s\S]*?\n  \}",
-        new_hide,
-        patched,
-        count=1,
-    )
-
-    if patched != src:
-        with open(chrome_path, "w", encoding="utf-8") as f:
-            f.write(patched)
-        print(f"Patched {chrome_path} for HTML5 video fullscreen")
-    else:
-        print(f"Warning: onShowCustomView/onHideCustomView pattern not matched in {chrome_path}")
 
 
 def patch_android_icons() -> None:
@@ -492,5 +571,4 @@ def patch_android_icons() -> None:
 if __name__ == "__main__":
     patch_manifest()
     patch_main_activity()
-    patch_web_chrome_client()
     patch_android_icons()

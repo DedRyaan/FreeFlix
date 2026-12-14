@@ -85,10 +85,16 @@ export default function App() {
     closePlayer,
   ]);
 
-  // Global PiP + Tray Mode sync (Alt+Shift+Z, tray icon, single-instance relaunch)
+  // Global PiP + Tray Mode sync (Alt+Shift+Z, tray icon, single-instance relaunch, Android native PiP)
   useEffect(() => {
     let unlistenPip: (() => void) | undefined;
     let unlistenToggle: (() => void) | undefined;
+
+    const onAndroidPipChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ isPip?: boolean }>).detail;
+      useAppStore.getState().setIsPipMode(Boolean(detail?.isPip));
+    };
+    window.addEventListener("freeflix:pip-changed", onAndroidPipChanged);
 
     listen<boolean>("freeflix://pip-mode", (event) => {
       useAppStore.getState().setIsPipMode(Boolean(event.payload));
@@ -144,6 +150,7 @@ export default function App() {
       .catch(() => {});
 
     return () => {
+      window.removeEventListener("freeflix:pip-changed", onAndroidPipChanged);
       unlistenPip?.();
       unlistenToggle?.();
     };

@@ -1,5 +1,8 @@
 export interface FreeFlixAndroidBridge {
   isAndroid?: () => boolean;
+  supportsPip?: () => boolean;
+  enterPipMode?: (aspectWidth: number, aspectHeight: number) => boolean;
+  setPlaybackState?: (playing: boolean, aspectWidth: number, aspectHeight: number) => void;
   enterFullscreenLandscape?: () => void;
   enterPortraitPlayer?: () => void;
   exitPlayer?: () => void;
@@ -38,6 +41,67 @@ export function isTouchPhoneViewport(): boolean {
     window.matchMedia("(max-width: 767px)").matches ||
     window.matchMedia("(pointer: coarse)").matches
   );
+}
+
+export function supportsMobilePip(videoEl?: HTMLVideoElement | null): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.FreeFlixAndroid?.enterPipMode) {
+    return window.FreeFlixAndroid.supportsPip ? window.FreeFlixAndroid.supportsPip() : true;
+  }
+  const v = videoEl as (HTMLVideoElement & {
+    requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+  }) | null;
+  if (v && typeof v.requestPictureInPicture === "function") {
+    return document.pictureInPictureEnabled !== false;
+  }
+  return isAndroidPlatform();
+}
+
+export async function enterMobilePipMode(
+  aspectRatio?: number,
+  videoEl?: HTMLVideoElement | null
+): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  const ratio =
+    aspectRatio && Number.isFinite(aspectRatio) && aspectRatio > 0.4 && aspectRatio < 3
+      ? aspectRatio
+      : 16 / 9;
+  const w = Math.round(ratio * 1000);
+  const h = 1000;
+  try {
+    if (window.FreeFlixAndroid?.enterPipMode) {
+      return Boolean(window.FreeFlixAndroid.enterPipMode(w, h));
+    }
+    const v = videoEl as (HTMLVideoElement & {
+      requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+    }) | null;
+    if (v && typeof v.requestPictureInPicture === "function") {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else {
+        await v.requestPictureInPicture();
+      }
+      return true;
+    }
+  } catch {
+    // Ignore unsupported PiP errors
+  }
+  return false;
+}
+
+export function syncAndroidPlaybackState(playing: boolean, aspectRatio?: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.FreeFlixAndroid?.setPlaybackState) {
+      const ratio =
+        aspectRatio && Number.isFinite(aspectRatio) && aspectRatio > 0.4 && aspectRatio < 3
+          ? aspectRatio
+          : 16 / 9;
+      window.FreeFlixAndroid.setPlaybackState(playing, Math.round(ratio * 1000), 1000);
+    }
+  } catch {
+    // Ignore
+  }
 }
 
 export function enterAndroidFullscreenLandscape(): void {

@@ -32,8 +32,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   enterAndroidFullscreenLandscape,
   enterAndroidPortraitPlayer,
+  enterMobilePipMode,
   exitAndroidPlayerMode,
   isAndroidPlatform,
+  isTouchPhoneViewport,
+  supportsMobilePip,
+  syncAndroidPlaybackState,
 } from "../lib/androidBridge";
 import { api, tmdbImageUrl } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
@@ -224,8 +228,10 @@ export function VideoPlayerModal() {
   const activeAudioTracks = isEmbedSource ? hostCapabilities.audioTracks : audioTracks;
   const autoSkipCredits = settings?.auto_skip_credits !== "false";
   const isAndroid = isAndroidPlatform();
+  const isTouchUi = isAndroid || isNarrowScreen || isTouchPhoneViewport();
   const isPhoneLayout = isAndroid || isNarrowScreen;
   const showPortraitCompanion = !isPipMode && isPhoneLayout && isPortraitViewport;
+  const canUsePip = !isAndroid || supportsMobilePip(videoRef.current);
 
   const suggestedWatches: MediaItem[] = useMemo(() => {
     const base = mediaDetails?.similar?.length
@@ -269,6 +275,15 @@ export function VideoPlayerModal() {
       window.removeEventListener("orientationchange", updateViewport);
     };
   }, [isAndroid]);
+
+  // Keep Android native PiP auto-enter & aspect ratio synced with live playback state
+  useEffect(() => {
+    if (!isAndroid) return;
+    syncAndroidPlaybackState(
+      Boolean(playerSession && playing && !playbackFinished && !streamError),
+      videoAspectRef.current
+    );
+  }, [isAndroid, playerSession, playing, playbackFinished, streamError]);
 
   // Automatically enter landscape immersive fullscreen when playing on Android
   useEffect(() => {
@@ -1534,13 +1549,17 @@ export function VideoPlayerModal() {
   }, [isAndroid, isPhoneLayout, isPortraitViewport, bumpControls]);
 
   const togglePiP = useCallback(() => {
+    if (isAndroid) {
+      enterMobilePipMode(videoAspectRef.current, videoRef.current).catch(() => {});
+      return;
+    }
     if (document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     }
     api
       .setPipMode(!isPipMode, !isPipMode ? videoAspectRef.current : undefined)
       .catch(() => {});
-  }, [isPipMode]);
+  }, [isAndroid, isPipMode]);
 
   const handleExit = useCallback(() => {
     saveProgress();
@@ -1760,7 +1779,7 @@ export function VideoPlayerModal() {
           <button
             onClick={handleExit}
             className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
-            title="Exit Player (Esc)"
+            title={isTouchUi ? "Exit Player" : "Exit Player (Esc)"}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -1962,19 +1981,29 @@ export function VideoPlayerModal() {
 
           {!useNetflixHud && (
             <>
-              {!isAndroid && (
+              {canUsePip && (
                 <button
                   onClick={togglePiP}
-                  className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
-                  title="Mini PiP & Send to Tray (Alt+Shift+Z)"
+                  className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer shrink-0"
+                  title={
+                    isTouchUi
+                      ? "Picture in Picture"
+                      : "Mini PiP & Send to Tray (Alt+Shift+Z)"
+                  }
                 >
                   <PictureInPicture2 className="w-3.5 h-3.5" />
                 </button>
               )}
               <button
                 onClick={toggleFullscreen}
-                className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
-                title="Fullscreen (F)"
+                className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer shrink-0"
+                title={
+                  isTouchUi
+                    ? showPortraitCompanion
+                      ? "Landscape Fullscreen"
+                      : "Portrait Info"
+                    : "Fullscreen (F)"
+                }
               >
                 {isFullscreen ? (
                   <Minimize className="w-3.5 h-3.5" />
@@ -2509,7 +2538,7 @@ export function VideoPlayerModal() {
               resumePositionSecs: 0,
             });
           }}
-          className="absolute bottom-24 right-8 z-30 flex items-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-2xl transition-transform hover:scale-105 cursor-pointer"
+          className="absolute bottom-16 sm:bottom-24 right-3 sm:right-8 z-30 flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm shadow-2xl transition-transform hover:scale-105 cursor-pointer"
         >
           <SkipForward className="w-4 h-4 fill-white" />
           <span>Skip Credits • Next Episode</span>
@@ -2518,7 +2547,7 @@ export function VideoPlayerModal() {
 
       {/* Auto-Next Episode Countdown Overlay */}
       {!isPipMode && countdownSecs !== null && nextEpisodeInfo && (
-        <div className="absolute bottom-28 right-8 z-30 w-80 bg-[#14141A]/95 backdrop-blur-xl border border-white/15 rounded-2xl p-4 shadow-2xl space-y-3">
+        <div className="absolute bottom-16 sm:bottom-28 right-3 sm:right-8 z-30 w-72 sm:w-80 bg-[#14141A]/95 backdrop-blur-xl border border-white/15 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3">
           <p className="text-xs font-bold uppercase tracking-wider text-zinc-400">
             Next Episode in {countdownSecs}s
           </p>
@@ -2547,8 +2576,8 @@ export function VideoPlayerModal() {
         </div>
       )}
 
-      {/* Minimalist Functional PiP Overlay (fades in smoothly on hover or pause) */}
-      {isPipMode && (
+      {/* Minimalist Functional PiP Overlay (Desktop only; Android OS provides native floating PiP controls) */}
+      {!isAndroid && isPipMode && (
         <>
           {/* Top Draggable Hover Header */}
           <div
@@ -2788,7 +2817,15 @@ export function VideoPlayerModal() {
               <button
                 onClick={togglePlay}
                 className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
-                title={playing ? "Pause (Space)" : "Play (Space)"}
+                title={
+                  isTouchUi
+                    ? playing
+                      ? "Pause"
+                      : "Play"
+                    : playing
+                    ? "Pause (Space)"
+                    : "Play (Space)"
+                }
               >
                 {playing ? (
                   <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2800,7 +2837,7 @@ export function VideoPlayerModal() {
               <button
                 onClick={() => seekBy(-10)}
                 className="hidden sm:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-zinc-200 cursor-pointer"
-                title="Rewind 10s (Left Arrow)"
+                title={isTouchUi ? "Rewind 10s" : "Rewind 10s (Left Arrow)"}
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -2808,7 +2845,7 @@ export function VideoPlayerModal() {
               <button
                 onClick={() => seekBy(10)}
                 className="hidden sm:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-zinc-200 cursor-pointer"
-                title="Forward 10s (Right Arrow)"
+                title={isTouchUi ? "Forward 10s" : "Forward 10s (Right Arrow)"}
               >
                 <RotateCw className="w-4 h-4" />
               </button>
@@ -2818,7 +2855,7 @@ export function VideoPlayerModal() {
                 <button
                   onClick={toggleMute}
                   className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
-                  title="Mute / Unmute (M)"
+                  title={isTouchUi ? "Mute / Unmute" : "Mute / Unmute (M)"}
                 >
                   {muted || volume === 0 ? (
                     <VolumeX className="w-4 h-4" />
@@ -3290,12 +3327,16 @@ export function VideoPlayerModal() {
                 </div>
               )}
 
-              {/* Picture in Picture (Desktop) */}
-              {!isAndroid && (
+              {/* Picture in Picture (Desktop Mini Window & Native Android/Mobile PiP) */}
+              {canUsePip && (
                 <button
                   onClick={togglePiP}
                   className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
-                  title="Picture in Picture"
+                  title={
+                    isTouchUi
+                      ? "Picture in Picture"
+                      : "Picture in Picture (Alt+Shift+Z)"
+                  }
                 >
                   <PictureInPicture2 className="w-4 h-4" />
                 </button>
@@ -3305,7 +3346,13 @@ export function VideoPlayerModal() {
               <button
                 onClick={toggleFullscreen}
                 className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
-                title={showPortraitCompanion ? "Landscape Fullscreen" : "Fullscreen (F)"}
+                title={
+                  showPortraitCompanion
+                    ? "Landscape Fullscreen"
+                    : isTouchUi
+                    ? "Portrait Info"
+                    : "Fullscreen (F)"
+                }
               >
                 {isFullscreen && !showPortraitCompanion ? (
                   <Minimize className="w-4 h-4" />

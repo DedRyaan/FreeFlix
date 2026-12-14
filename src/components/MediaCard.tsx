@@ -1,4 +1,5 @@
 import { Check, Play, Plus, Star } from "lucide-react";
+import { isTouchPhoneViewport } from "../lib/androidBridge";
 import { tmdbImageUrl } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
 import type { MediaItem } from "../types/media";
@@ -11,6 +12,7 @@ interface MediaCardProps {
 export function MediaCard({ item, fullWidth = false }: MediaCardProps) {
   const { openDetails, isWatchlisted, toggleWatchlist, startPlayback } =
     useAppStore();
+  const isTouchUi = isTouchPhoneViewport();
   const inList = isWatchlisted(item.id, item.mediaType);
   const poster = tmdbImageUrl(item.posterPath, "w342");
   const year = item.releaseDate?.slice(0, 4);
@@ -50,15 +52,20 @@ export function MediaCard({ item, fullWidth = false }: MediaCardProps) {
         )}
       </div>
 
-      {/* Title caption on touch / hover overlay on desktop */}
-      <div className="md:hidden absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-2.5 pt-8 pointer-events-none">
+      {/* Title caption on touch devices (portrait & landscape) */}
+      <div
+        className={`${
+          isTouchUi ? "flex" : "flex md:hidden"
+        } absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-2.5 pt-8 pointer-events-none flex-col justify-end`}
+      >
         <h3 className="text-xs font-bold text-white line-clamp-1 leading-snug">
           {item.title}
         </h3>
       </div>
 
-      {/* Hover overlay */}
-      <div className="hidden md:flex absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-250 flex-col justify-end p-3">
+      {/* Desktop Hover overlay */}
+      {!isTouchUi && (
+        <div className="hidden md:flex absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-250 flex-col justify-end p-3">
         <h3 className="text-sm font-bold text-white line-clamp-2 leading-snug mb-1">
           {item.title}
         </h3>
@@ -106,6 +113,7 @@ export function MediaCard({ item, fullWidth = false }: MediaCardProps) {
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

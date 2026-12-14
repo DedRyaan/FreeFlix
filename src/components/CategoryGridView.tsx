@@ -1,5 +1,6 @@
 import { Bookmark, Film, Tv } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isTouchPhoneViewport } from "../lib/androidBridge";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
 import type { Genre, MediaItem, MediaType } from "../types/media";
@@ -11,6 +12,7 @@ interface CategoryGridViewProps {
 
 export function CategoryGridView({ mode }: CategoryGridViewProps) {
   const { watchlist } = useAppStore();
+  const isTouchUi = isTouchPhoneViewport();
   const [genres, setGenres] = useState<Genre[]>([]);
   const [selectedGenre, setSelectedGenre] = useState<number | undefined>(undefined);
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -73,7 +75,7 @@ export function CategoryGridView({ mode }: CategoryGridViewProps) {
           <div className="py-24 text-center rounded-2xl bg-[#14141A] border border-white/6 space-y-2">
             <p className="text-zinc-300 font-semibold">Your watchlist is empty</p>
             <p className="text-sm text-zinc-500">
-              Click "+ My List" on any movie or series to save it here for instant access.
+              {isTouchUi ? "Tap" : "Click"} &ldquo;+ My List&rdquo; on any movie or series to save it here for instant access.
             </p>
           </div>
         ) : (

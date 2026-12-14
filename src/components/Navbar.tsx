@@ -1,5 +1,6 @@
 import { Bookmark, Database, Film, Home, Search, Settings, Tv } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isTouchPhoneViewport } from "../lib/androidBridge";
 import { useAppStore, type ActiveTab } from "../store/useAppStore";
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: typeof Home }[] = [
@@ -21,6 +22,7 @@ export function Navbar() {
     isPipMode,
   } = useAppStore();
   const [scrolled, setScrolled] = useState(false);
+  const isTouchUi = isTouchPhoneViewport();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -85,13 +87,17 @@ export function Navbar() {
             <button
               onClick={() => setSearchOpen(true)}
               className="flex items-center gap-2 px-3 md:px-3.5 py-1.5 rounded-full bg-white/8 hover:bg-white/14 border border-white/10 text-sm text-zinc-300 hover:text-white transition-all duration-200 cursor-pointer"
-              title="Search (Ctrl+K or /)"
+              title={isTouchUi ? "Search titles" : "Search (Ctrl+K or /)"}
             >
               <Search className="w-4 h-4 text-zinc-400" />
-              <span className="hidden sm:inline text-zinc-400">Search titles...</span>
-              <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-white/10 text-zinc-300 rounded">
-                Ctrl K
-              </kbd>
+              <span className="hidden sm:inline text-zinc-400">
+                {isTouchUi ? "Search" : "Search titles..."}
+              </span>
+              {!isTouchUi && (
+                <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-white/10 text-zinc-300 rounded">
+                  Ctrl K
+                </kbd>
+              )}
             </button>
 
             <button

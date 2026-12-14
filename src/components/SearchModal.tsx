@@ -1,5 +1,6 @@
 import { Film, Search, SlidersHorizontal, Tv, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isTouchPhoneViewport } from "../lib/androidBridge";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
 import type { Genre, MediaItem, MediaType } from "../types/media";
@@ -16,6 +17,7 @@ export function SearchModal() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const isTouchUi = isTouchPhoneViewport();
 
   // Global keyboard shortcut: '/' or 'Ctrl+K'
   useEffect(() => {
@@ -140,9 +142,14 @@ export function SearchModal() {
             )}
             <button
               onClick={() => setSearchOpen(false)}
-              className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-zinc-300"
+              aria-label="Close Search"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-zinc-300 flex items-center gap-1 shrink-0 cursor-pointer"
             >
-              ESC
+              {isTouchUi ? (
+                <X className="w-4 h-4" />
+              ) : (
+                <span>ESC</span>
+              )}
             </button>
           </div>
 

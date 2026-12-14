@@ -1,4 +1,5 @@
 import { Info, Play, X } from "lucide-react";
+import { isTouchPhoneViewport } from "../lib/androidBridge";
 import { tmdbImageUrl } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
 
@@ -9,6 +10,7 @@ export function ContinueWatchingRow() {
     startPlayback,
     openDetails,
   } = useAppStore();
+  const isTouchUi = isTouchPhoneViewport();
 
   if (continueWatching.length === 0) return null;
 
@@ -91,7 +93,9 @@ export function ContinueWatchingRow() {
                   removeContinueWatching(entry.tmdbId, entry.mediaType);
                 }}
                 title="Remove from Continue Watching"
-                className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 hover:bg-red-600 text-zinc-200 hover:text-white opacity-85 md:opacity-0 md:group-hover:opacity-100 transition-all duration-200 cursor-pointer"
+                className={`absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 hover:bg-red-600 text-zinc-200 hover:text-white transition-all duration-200 cursor-pointer ${
+                  isTouchUi ? "opacity-90" : "opacity-85 md:opacity-0 md:group-hover:opacity-100"
+                }`}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
