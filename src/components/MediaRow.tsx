@@ -22,8 +22,8 @@ export function MediaRow({ title, items }: MediaRowProps) {
 
   return (
     <section className="relative group/row space-y-3">
-      <div className="max-w-[1680px] mx-auto px-6 md:px-10 flex items-center justify-between">
-        <h2 className="text-lg md:text-xl font-bold tracking-tight text-white">
+      <div className="max-w-[1680px] mx-auto px-4 md:px-10 flex items-center justify-between">
+        <h2 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-white">
           {title}
         </h2>
       </div>
@@ -39,7 +39,7 @@ export function MediaRow({ title, items }: MediaRowProps) {
 
         <div
           ref={scrollerRef}
-          className="flex gap-3.5 overflow-x-auto scroll-smooth px-6 md:px-10 py-3 no-scrollbar"
+          className="flex gap-3 sm:gap-3.5 overflow-x-auto scroll-smooth px-4 md:px-10 py-2.5 sm:py-3 no-scrollbar"
           style={{ scrollbarWidth: "none" }}
         >
           {items.map((item) => (

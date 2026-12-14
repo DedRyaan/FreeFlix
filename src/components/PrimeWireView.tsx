@@ -127,7 +127,7 @@ export function PrimeWireView() {
   };
 
   return (
-    <div className="max-w-[1680px] mx-auto px-6 md:px-10 pt-24 pb-16 space-y-6">
+    <div className="max-w-[1680px] mx-auto px-4 md:px-10 pt-20 md:pt-24 pb-28 md:pb-16 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Database className="w-6 h-6 text-red-500" />

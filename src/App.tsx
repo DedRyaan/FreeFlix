@@ -13,12 +13,14 @@ import { SearchModal } from "./components/SearchModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { HeroSkeleton, RowSkeleton } from "./components/Skeletons";
 import { VideoPlayerModal } from "./components/VideoPlayerModal";
+import { exitAndroidPlayerMode } from "./lib/androidBridge";
 import { useAppStore } from "./store/useAppStore";
 import type { MediaItem } from "./types/media";
 
 export default function App() {
   const {
     activeTab,
+    setActiveTab,
     bootstrap,
     homeFeed,
     homeLoading,
@@ -26,12 +28,62 @@ export default function App() {
     refreshHomeFeed,
     watchlist,
     setSettingsOpen,
+    settingsOpen,
+    searchOpen,
+    setSearchOpen,
+    selectedMedia,
+    closeDetails,
+    playerSession,
+    closePlayer,
     isPipMode,
   } = useAppStore();
 
   useEffect(() => {
     bootstrap();
   }, [bootstrap]);
+
+  // Android hardware/gesture Back button integration
+  useEffect(() => {
+    window.__freeflixCanGoBack = Boolean(
+      playerSession ||
+        selectedMedia ||
+        searchOpen ||
+        settingsOpen ||
+        activeTab !== "home"
+    );
+
+    const onAndroidBack = () => {
+      const st = useAppStore.getState();
+      if (st.playerSession) {
+        exitAndroidPlayerMode();
+        st.closePlayer();
+      } else if (st.searchOpen) {
+        st.setSearchOpen(false);
+      } else if (st.settingsOpen) {
+        st.setSettingsOpen(false);
+      } else if (st.selectedMedia) {
+        st.closeDetails();
+      } else if (st.activeTab !== "home") {
+        st.setActiveTab("home");
+      }
+    };
+
+    window.addEventListener("freeflix:back", onAndroidBack);
+    return () => {
+      window.removeEventListener("freeflix:back", onAndroidBack);
+    };
+  }, [
+    playerSession,
+    selectedMedia,
+    searchOpen,
+    settingsOpen,
+    activeTab,
+    setActiveTab,
+    setSearchOpen,
+    setSettingsOpen,
+    closeDetails,
+    closePlayer,
+  ]);
 
   // Global PiP + Tray Mode sync (Alt+Shift+Z, tray icon, single-instance relaunch)
   useEffect(() => {
@@ -125,7 +177,7 @@ export default function App() {
       <Navbar />
 
       {activeTab === "home" && (
-        <main className="pb-20 space-y-10">
+        <main className="pb-28 md:pb-20 space-y-8 md:space-y-10">
           {homeLoading && !homeFeed ? (
             <>
               <HeroSkeleton />

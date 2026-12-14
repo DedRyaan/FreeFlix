@@ -21,15 +21,31 @@ import {
   Server,
   Settings2,
   SkipForward,
+  Smartphone,
+  Sparkles,
   Undo2,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  enterAndroidFullscreenLandscape,
+  enterAndroidPortraitPlayer,
+  exitAndroidPlayerMode,
+  isAndroidPlatform,
+} from "../lib/androidBridge";
 import { api, tmdbImageUrl } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
-import type { EpisodeInfo, SeasonSummary, WatchProgress } from "../types/media";
+import type {
+  EpisodeInfo,
+  MediaDetails,
+  MediaItem,
+  SeasonSummary,
+  WatchProgress,
+} from "../types/media";
+import { PlayerPortraitPanel } from "./PlayerPortraitPanel";
+import { PostPlayOverlay } from "./PostPlayOverlay";
 
 function formatTime(secs: number): string {
   if (!Number.isFinite(secs) || secs < 0) return "0:00";
@@ -77,9 +93,13 @@ export function VideoPlayerModal() {
     resolvingStream,
     streamError,
     settings,
+    homeFeed,
     isPipMode,
     closePlayer,
     startPlayback,
+    openDetails,
+    isWatchlisted,
+    toggleWatchlist,
     setActiveSourceIndex,
     setStreamResolutionResult,
     setResolvingStream,
@@ -145,10 +165,20 @@ export function VideoPlayerModal() {
   const [cleanEmbedHud, setCleanEmbedHud] = useState<boolean>(true);
   const [embedStreamStarted, setEmbedStreamStarted] = useState<boolean>(false);
   const [seasonsList, setSeasonsList] = useState<SeasonSummary[]>([]);
+  const [mediaDetails, setMediaDetails] = useState<MediaDetails | null>(null);
   const [drawerSeason, setDrawerSeason] = useState<number>(1);
   const [drawerEpisodes, setDrawerEpisodes] = useState<EpisodeInfo[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState<boolean>(false);
   const [showProgressMap, setShowProgressMap] = useState<Record<string, WatchProgress>>({});
+  const [playbackFinished, setPlaybackFinished] = useState<boolean>(false);
+  const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(orientation: portrait)").matches
+      : false
+  );
+  const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 900 : false
+  );
   const [failoverNotice, setFailoverNotice] = useState<string | null>(null);
   const [slowStreamHint, setSlowStreamHint] = useState<boolean>(false);
   const [nextEpisodeInfo, setNextEpisodeInfo] = useState<{
@@ -167,6 +197,62 @@ export function VideoPlayerModal() {
   const isVidSrc = activeSource?.providerName === "VidSrc";
   const isVidCore = activeSource?.providerName === "VidCore";
   const autoSkipCredits = settings?.auto_skip_credits !== "false";
+  const isAndroid = isAndroidPlatform();
+  const isPhoneLayout = isAndroid || isNarrowScreen;
+  const showPortraitCompanion = !isPipMode && isPhoneLayout && isPortraitViewport;
+
+  const suggestedWatches: MediaItem[] = useMemo(() => {
+    const base = mediaDetails?.similar?.length
+      ? mediaDetails.similar
+      : [
+          ...(homeFeed?.trending ?? []),
+          ...(playerSession?.mediaType === "tv"
+            ? homeFeed?.topRatedTv ?? []
+            : homeFeed?.popularMovies ?? []),
+        ];
+    const seen = new Set<string>();
+    const out: MediaItem[] = [];
+    for (const item of base) {
+      if (item.id === playerSession?.tmdbId && item.mediaType === playerSession?.mediaType) {
+        continue;
+      }
+      const key = `${item.mediaType}-${item.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+      if (out.length >= 10) break;
+    }
+    return out;
+  }, [mediaDetails, homeFeed, playerSession?.tmdbId, playerSession?.mediaType]);
+
+  // Track device orientation and viewport width for mobile Portrait <-> Landscape switching
+  useEffect(() => {
+    const updateViewport = () => {
+      setIsPortraitViewport(window.matchMedia("(orientation: portrait)").matches);
+      setIsNarrowScreen(window.innerWidth < 900);
+    };
+    updateViewport();
+    window.addEventListener("resize", updateViewport);
+    window.addEventListener("orientationchange", updateViewport);
+    return () => {
+      window.removeEventListener("resize", updateViewport);
+      window.removeEventListener("orientationchange", updateViewport);
+    };
+  }, []);
+
+  // Automatically enter landscape immersive fullscreen when playing on Android
+  useEffect(() => {
+    if (!playerSession) return;
+    if (isAndroid) {
+      enterAndroidFullscreenLandscape();
+      setIsFullscreen(true);
+    }
+    return () => {
+      if (isAndroid) {
+        exitAndroidPlayerMode();
+      }
+    };
+  }, [playerSession?.tmdbId, isAndroid]);
 
   // Sync defaults from settings when session opens
   useEffect(() => {
@@ -181,6 +267,7 @@ export function VideoPlayerModal() {
     setSegmentsLoaded(false);
     setIntroSkipped(false);
     setIntroToast(null);
+    setPlaybackFinished(false);
     setPlaybackRate(1);
     setEmbedReloadKey(0);
     setUseIspTunnel(settings?.isp_tunnel_mode === "always");
@@ -189,22 +276,29 @@ export function VideoPlayerModal() {
     setDrawerSeason(playerSession.season || 1);
   }, [playerSession, settings]);
 
-  // Load TV seasons and per-episode watch progress for in-player Episode Selector
+  // Load media details (synopsis, seasons, suggested watches) and TV progress for both Movies & TV
   useEffect(() => {
-    if (!playerSession || playerSession.mediaType !== "tv") {
+    if (!playerSession) {
+      setMediaDetails(null);
       setSeasonsList([]);
       setDrawerEpisodes([]);
       setShowProgressMap({});
       return;
     }
     let cancelled = false;
+    const progressPromise =
+      playerSession.mediaType === "tv"
+        ? api.getShowProgress(playerSession.tmdbId).catch(() => [] as WatchProgress[])
+        : Promise.resolve([] as WatchProgress[]);
+
     Promise.all([
-      api.tmdbGetDetails(playerSession.tmdbId, "tv"),
-      api.getShowProgress(playerSession.tmdbId).catch(() => [] as WatchProgress[]),
+      api.tmdbGetDetails(playerSession.tmdbId, playerSession.mediaType).catch(() => null),
+      progressPromise,
     ])
       .then(([details, progList]) => {
         if (cancelled) return;
-        setSeasonsList(details.seasons || []);
+        setMediaDetails(details);
+        setSeasonsList(details?.seasons || []);
         const map: Record<string, WatchProgress> = {};
         for (const p of progList) {
           map[`${p.season}-${p.episode}`] = p;
@@ -218,9 +312,9 @@ export function VideoPlayerModal() {
     };
   }, [playerSession?.tmdbId, playerSession?.mediaType, playerSession?.season, playerSession?.episode]);
 
-  // Load episodes for selected season whenever the in-player Episodes drawer opens or season changes
+  // Load episodes for selected season whenever player opens for TV or drawer season changes
   useEffect(() => {
-    if (!playerSession || playerSession.mediaType !== "tv" || openMenu !== "episodes") return;
+    if (!playerSession || playerSession.mediaType !== "tv") return;
     let cancelled = false;
     setLoadingEpisodes(true);
     api
@@ -240,7 +334,7 @@ export function VideoPlayerModal() {
     return () => {
       cancelled = true;
     };
-  }, [playerSession?.tmdbId, playerSession?.mediaType, openMenu, drawerSeason]);
+  }, [playerSession?.tmdbId, playerSession?.mediaType, drawerSeason]);
 
   // Fetch exact intro & credits timestamps from TheIntroDB alongside stream resolution
   useEffect(() => {
@@ -801,6 +895,9 @@ export function VideoPlayerModal() {
         }
         setPlaying(true);
         setBuffering(false);
+        if (dur <= 0 || pos < dur - 3) {
+          setPlaybackFinished(false);
+        }
 
         // Enforce saved Continue Watching position on hosts that ignore ?startAt=
         if (embedResumePendingRef.current && seekTimestampRef.current > 5) {
@@ -858,6 +955,8 @@ export function VideoPlayerModal() {
           } else if (countdownSecs === null && (nearCredits || nearEnd)) {
             setCountdownSecs(5);
           }
+        } else if (atVeryEnd && !nextEpisodeInfo) {
+          setPlaybackFinished(true);
         }
       } else if (status === "paused" || status === "pause" || status === "seeked") {
         if (status === "paused" || status === "pause") {
@@ -874,6 +973,8 @@ export function VideoPlayerModal() {
           !countdownCancelled
         ) {
           setCountdownSecs(0);
+        } else if (!nextEpisodeInfo) {
+          setPlaybackFinished(true);
         }
       }
     },
@@ -1289,6 +1390,17 @@ export function VideoPlayerModal() {
   }, [isEmbedSource, sendEmbedCommand, muted, bumpControls]);
 
   const toggleFullscreen = useCallback(() => {
+    if (isAndroid || isPhoneLayout) {
+      if (isPortraitViewport) {
+        enterAndroidFullscreenLandscape();
+        setIsFullscreen(true);
+      } else {
+        enterAndroidPortraitPlayer();
+        setIsFullscreen(false);
+      }
+      bumpControls();
+      return;
+    }
     const el = containerRef.current;
     if (!el) return;
     if (!document.fullscreenElement) {
@@ -1296,7 +1408,7 @@ export function VideoPlayerModal() {
     } else {
       document.exitFullscreen?.().catch(() => {});
     }
-  }, []);
+  }, [isAndroid, isPhoneLayout, isPortraitViewport, bumpControls]);
 
   const togglePiP = useCallback(() => {
     if (document.fullscreenElement) {
@@ -1312,14 +1424,19 @@ export function VideoPlayerModal() {
     if (document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     }
+    exitAndroidPlayerMode();
     closePlayer();
   }, [saveProgress, closePlayer]);
 
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () => {
+      if (!isAndroid) {
+        setIsFullscreen(Boolean(document.fullscreenElement));
+      }
+    };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
-  }, []);
+  }, [isAndroid]);
 
   // Keyboard shortcuts (works in top window AND when focus is inside PrimeWire/host iframes)
   useEffect(() => {
@@ -1480,18 +1597,30 @@ export function VideoPlayerModal() {
       ref={containerRef}
       onMouseMove={bumpControls}
       className={`fixed inset-0 z-50 bg-black flex flex-col select-none ${
-        controlsVisible || !useNetflixHud ? "cursor-default" : "cursor-none"
+        controlsVisible || !useNetflixHud || showPortraitCompanion
+          ? "cursor-default"
+          : "cursor-none"
       }`}
     >
+      {/* Main Viewport Area (edge-to-edge in landscape/desktop, sticky 16:9 top stage in phone portrait) */}
+      <div
+        className={
+          showPortraitCompanion
+            ? "relative w-full aspect-video bg-black shrink-0 overflow-hidden"
+            : `relative flex-1 min-h-0 w-full flex items-center justify-center bg-black overflow-hidden ${
+                isPipMode ? "group" : ""
+              }`
+        }
+      >
       {/* Top Bar: Auto-fading floating overlay once Netflix HUD is active; slim docked pre-play bar before playback starts */}
       {!isPipMode && (
       <div
         className={
           useNetflixHud
-            ? `absolute top-0 inset-x-0 z-20 p-5 bg-gradient-to-b from-black/85 via-black/35 to-transparent transition-opacity duration-300 flex items-center justify-between gap-4 pointer-events-none ${
+            ? `absolute top-0 inset-x-0 z-20 p-3 sm:p-5 bg-gradient-to-b from-black/85 via-black/35 to-transparent transition-opacity duration-300 flex items-center justify-between gap-2 sm:gap-4 pointer-events-none ${
                 controlsVisible || !playing || openMenu ? "opacity-100" : "opacity-0"
               }`
-            : "h-11 shrink-0 z-30 px-4 bg-[#0D0D13] border-b border-white/10 flex items-center justify-between gap-3"
+            : "absolute top-0 inset-x-0 h-11 z-30 px-3 sm:px-4 bg-[#0D0D13]/95 border-b border-white/10 flex items-center justify-between gap-2 sm:gap-3"
         }
       >
         <div className="flex items-center gap-3 min-w-0 pointer-events-auto">
@@ -1672,15 +1801,37 @@ export function VideoPlayerModal() {
             </button>
           )}
 
+          {isPhoneLayout && (
+            <button
+              onClick={toggleFullscreen}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer"
+              title={showPortraitCompanion ? "Switch to Landscape Fullscreen" : "Switch to Portrait Episode Info"}
+            >
+              {showPortraitCompanion ? (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span className="hidden xs:inline">Landscape</span>
+                </>
+              ) : (
+                <>
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Portrait Info</span>
+                </>
+              )}
+            </button>
+          )}
+
           {!useNetflixHud && (
             <>
-              <button
-                onClick={togglePiP}
-                className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
-                title="Mini PiP & Send to Tray (Alt+Shift+Z)"
-              >
-                <PictureInPicture2 className="w-3.5 h-3.5" />
-              </button>
+              {!isAndroid && (
+                <button
+                  onClick={togglePiP}
+                  className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
+                  title="Mini PiP & Send to Tray (Alt+Shift+Z)"
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 onClick={toggleFullscreen}
                 className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
@@ -1698,12 +1849,8 @@ export function VideoPlayerModal() {
       </div>
       )}
 
-      {/* Main Viewport Area (full-bleed edge-to-edge) */}
-      <div
-        className={`relative flex-1 min-h-0 w-full flex items-center justify-center bg-black overflow-hidden ${
-          isPipMode ? "group" : ""
-        }`}
-      >
+      {/* Video / Embed Stage */}
+      <div className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden">
       {isEmbedSource && embedUrl ? (
         <iframe
           key={`${embedUrl}-${embedReloadKey}`}
@@ -1724,9 +1871,18 @@ export function VideoPlayerModal() {
       ) : !isEmbedSource ? (
         <video
           ref={videoRef}
-          onClick={togglePlay}
+          onClick={() => {
+            if (isPhoneLayout) {
+              setControlsVisible((v) => !v);
+            } else {
+              togglePlay();
+            }
+          }}
           onDoubleClick={toggleFullscreen}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            setPlaybackFinished(false);
+          }}
           onPause={() => {
             setPlaying(false);
             saveProgress();
@@ -1773,6 +1929,8 @@ export function VideoPlayerModal() {
               } else if (countdownSecs === null && (nearCredits || nearEnd)) {
                 setCountdownSecs(5);
               }
+            } else if (atVeryEnd && !nextEpisodeInfo) {
+              setPlaybackFinished(true);
             }
           }}
           onLoadedMetadata={() => {
@@ -1806,6 +1964,8 @@ export function VideoPlayerModal() {
               !countdownCancelled
             ) {
               setCountdownSecs(0);
+            } else if (!nextEpisodeInfo) {
+              setPlaybackFinished(true);
             }
           }}
           crossOrigin="anonymous"
@@ -1825,11 +1985,13 @@ export function VideoPlayerModal() {
       ) : null}
 
       {/* Netflix-style transparent click/hover capture surface over clean embed video */}
-      {isEmbedSource && !isPipMode && cleanEmbedHud && embedStreamStarted && !streamError && (
+      {isEmbedSource && !isPipMode && cleanEmbedHud && embedStreamStarted && !streamError && !playbackFinished && (
         <div
           onClick={() => {
             if (openMenu) {
               setOpenMenu(null);
+            } else if (isPhoneLayout) {
+              setControlsVisible((v) => !v);
             } else {
               togglePlay();
             }
@@ -1837,6 +1999,81 @@ export function VideoPlayerModal() {
           onDoubleClick={toggleFullscreen}
           onMouseMove={bumpControls}
           className="absolute inset-0 z-10 cursor-pointer"
+        />
+      )}
+
+      {/* Touch-friendly Center Play/Pause Button on Phone HUD */}
+      {isPhoneLayout &&
+        !isPipMode &&
+        useNetflixHud &&
+        !playbackFinished &&
+        !resolvingStream &&
+        (controlsVisible || !playing) && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlay();
+            }}
+            aria-label={playing ? "Pause" : "Play"}
+            className="absolute inset-0 m-auto z-20 w-14 h-14 rounded-full bg-black/70 border border-white/25 backdrop-blur-md flex items-center justify-center text-white shadow-2xl cursor-pointer active:scale-95 transition-transform"
+          >
+            {playing ? (
+              <Pause className="w-7 h-7" />
+            ) : (
+              <Play className="w-7 h-7 fill-white ml-0.5" />
+            )}
+          </button>
+        )}
+
+      {/* Post-Play Suggested Watches Button near end of Movie or Series Finale */}
+      {!isPipMode &&
+        !playbackFinished &&
+        !nextEpisodeInfo &&
+        duration > 60 &&
+        duration - currentTime <= 45 &&
+        suggestedWatches.length > 0 && (
+          <button
+            onClick={() => setPlaybackFinished(true)}
+            className="absolute bottom-20 sm:bottom-24 right-4 sm:right-8 z-30 flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black font-bold text-xs sm:text-sm shadow-2xl cursor-pointer hover:bg-zinc-200"
+          >
+            <Sparkles className="w-4 h-4 text-red-600" />
+            <span>Suggested Watches</span>
+          </button>
+        )}
+
+      {/* Post-Play Suggested Watches Overlay when Movie or Series Ends */}
+      {!isPipMode && !showPortraitCompanion && playbackFinished && !nextEpisodeInfo && (
+        <PostPlayOverlay
+          title={playerSession.title}
+          mediaType={playerSession.mediaType}
+          suggestions={suggestedWatches}
+          onPlaySuggested={(item) => {
+            setPlaybackFinished(false);
+            startPlayback({
+              tmdbId: item.id,
+              mediaType: item.mediaType,
+              title: item.title,
+              season: item.mediaType === "tv" ? 1 : 0,
+              episode: item.mediaType === "tv" ? 1 : 0,
+              posterPath: item.posterPath,
+              backdropPath: item.backdropPath,
+            });
+          }}
+          onOpenDetails={(item) => {
+            handleExit();
+            openDetails(item.id, item.mediaType);
+          }}
+          onReplay={() => {
+            setPlaybackFinished(false);
+            if (isEmbedSource) {
+              sendEmbedCommand("seek0");
+              sendEmbedCommand("play");
+            } else if (videoRef.current) {
+              videoRef.current.currentTime = 0;
+              videoRef.current.play().catch(() => {});
+            }
+          }}
+          onExit={handleExit}
         />
       )}
 
@@ -2324,7 +2561,7 @@ export function VideoPlayerModal() {
       {/* Custom Netflix Bottom HUD (active on Native HLS/MP4 AND Clean-HUD Embeds like PrimeWire) */}
       {!isPipMode && (!isEmbedSource || (cleanEmbedHud && embedStreamStarted)) && (
         <div
-          className={`absolute inset-x-0 bottom-0 z-20 px-6 pb-5 pt-16 bg-gradient-to-t from-black/95 via-black/70 to-transparent transition-opacity duration-300 ${
+          className={`absolute inset-x-0 bottom-0 z-20 px-3 sm:px-6 pb-3 sm:pb-5 pt-10 sm:pt-16 bg-gradient-to-t from-black/95 via-black/70 to-transparent transition-opacity duration-300 ${
             controlsVisible || !playing || openMenu
               ? "opacity-100"
               : "opacity-0 pointer-events-none"
@@ -2397,7 +2634,7 @@ export function VideoPlayerModal() {
               </button>
 
               {/* Volume */}
-              <div className="flex items-center gap-2 ml-1">
+              <div className="hidden sm:flex items-center gap-2 ml-1">
                 <button
                   onClick={toggleMute}
                   className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
@@ -2706,22 +2943,24 @@ export function VideoPlayerModal() {
                 </div>
               )}
 
-              {/* Picture in Picture */}
-              <button
-                onClick={togglePiP}
-                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
-                title="Picture in Picture"
-              >
-                <PictureInPicture2 className="w-4 h-4" />
-              </button>
+              {/* Picture in Picture (Desktop) */}
+              {!isAndroid && (
+                <button
+                  onClick={togglePiP}
+                  className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                  title="Picture in Picture"
+                >
+                  <PictureInPicture2 className="w-4 h-4" />
+                </button>
+              )}
 
               {/* Fullscreen */}
               <button
                 onClick={toggleFullscreen}
                 className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
-                title="Fullscreen (F)"
+                title={showPortraitCompanion ? "Landscape Fullscreen" : "Fullscreen (F)"}
               >
-                {isFullscreen ? (
+                {isFullscreen && !showPortraitCompanion ? (
                   <Minimize className="w-4 h-4" />
                 ) : (
                   <Maximize className="w-4 h-4" />
@@ -2732,6 +2971,85 @@ export function VideoPlayerModal() {
         </div>
       )}
       </div>
+      </div>
+
+      {/* Portrait Companion Panel on Phone (Episode Info, Episodes, Suggested Watches) */}
+      {showPortraitCompanion && (
+        <PlayerPortraitPanel
+          playerSession={playerSession}
+          mediaDetails={mediaDetails}
+          seasonsList={seasonsList}
+          drawerSeason={drawerSeason}
+          setDrawerSeason={setDrawerSeason}
+          drawerEpisodes={drawerEpisodes}
+          loadingEpisodes={loadingEpisodes}
+          showProgressMap={showProgressMap}
+          suggestedWatches={suggestedWatches}
+          inWatchlist={isWatchlisted(playerSession.tmdbId, playerSession.mediaType)}
+          autoSkipIntro={autoSkipIntro}
+          onToggleWatchlist={() =>
+            toggleWatchlist({
+              tmdbId: playerSession.tmdbId,
+              mediaType: playerSession.mediaType,
+              title: playerSession.title,
+              posterPath: playerSession.posterPath,
+              backdropPath: playerSession.backdropPath,
+              voteAverage: mediaDetails?.voteAverage ?? null,
+              releaseDate: mediaDetails?.releaseDate ?? null,
+            })
+          }
+          onToggleAutoSkip={() => {
+            const next = !autoSkipIntro;
+            setAutoSkipIntro(next);
+            saveSettings({ auto_skip_intro: next ? "true" : "false" }).catch(() => {});
+          }}
+          onEnterLandscape={() => {
+            enterAndroidFullscreenLandscape();
+            setIsFullscreen(true);
+          }}
+          onSelectEpisode={(ep, nextEpObj) => {
+            saveProgress(duration > 0 ? duration : currentTime, duration);
+            const prog = showProgressMap[`${ep.seasonNumber}-${ep.episodeNumber}`];
+            startPlayback({
+              tmdbId: playerSession.tmdbId,
+              mediaType: "tv",
+              title: playerSession.title,
+              season: ep.seasonNumber,
+              episode: ep.episodeNumber,
+              episodeTitle: ep.name,
+              posterPath: playerSession.posterPath,
+              backdropPath: playerSession.backdropPath,
+              resumePositionSecs:
+                prog && !prog.completed && prog.positionSecs > 5
+                  ? prog.positionSecs
+                  : 0,
+              totalEpisodesInSeason: drawerEpisodes.length,
+              nextEpisode: nextEpObj
+                ? {
+                    season: nextEpObj.seasonNumber,
+                    episode: nextEpObj.episodeNumber,
+                    title: nextEpObj.name,
+                  }
+                : null,
+            });
+          }}
+          onPlaySuggested={(item) =>
+            startPlayback({
+              tmdbId: item.id,
+              mediaType: item.mediaType,
+              title: item.title,
+              season: item.mediaType === "tv" ? 1 : 0,
+              episode: item.mediaType === "tv" ? 1 : 0,
+              posterPath: item.posterPath,
+              backdropPath: item.backdropPath,
+            })
+          }
+          onOpenDetails={(item) => {
+            handleExit();
+            openDetails(item.id, item.mediaType);
+          }}
+        />
+      )}
     </div>
   );
 }

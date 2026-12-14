@@ -14,14 +14,14 @@ export function ContinueWatchingRow() {
 
   return (
     <section className="relative space-y-3">
-      <div className="max-w-[1680px] mx-auto px-6 md:px-10">
-        <h2 className="text-lg md:text-xl font-bold tracking-tight text-white">
+      <div className="max-w-[1680px] mx-auto px-4 md:px-10">
+        <h2 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-white">
           Continue Watching
         </h2>
       </div>
 
       <div
-        className="flex gap-4 overflow-x-auto scroll-smooth px-6 md:px-10 py-2"
+        className="flex gap-3 sm:gap-4 overflow-x-auto scroll-smooth px-4 md:px-10 py-2 no-scrollbar"
         style={{ scrollbarWidth: "none" }}
       >
         {continueWatching.map((entry) => {
@@ -91,7 +91,7 @@ export function ContinueWatchingRow() {
                   removeContinueWatching(entry.tmdbId, entry.mediaType);
                 }}
                 title="Remove from Continue Watching"
-                className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/70 hover:bg-red-600 text-zinc-200 hover:text-white opacity-0 group-hover:opacity-100 transition-all duration-200 cursor-pointer"
+                className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 hover:bg-red-600 text-zinc-200 hover:text-white opacity-85 md:opacity-0 md:group-hover:opacity-100 transition-all duration-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

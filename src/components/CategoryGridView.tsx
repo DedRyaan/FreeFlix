@@ -62,7 +62,7 @@ export function CategoryGridView({ mode }: CategoryGridViewProps) {
     }));
 
     return (
-      <div className="max-w-[1680px] mx-auto px-6 md:px-10 pt-24 pb-16 space-y-6">
+      <div className="max-w-[1680px] mx-auto px-4 md:px-10 pt-20 md:pt-24 pb-28 md:pb-16 space-y-6">
         <div className="flex items-center gap-3">
           <Bookmark className="w-6 h-6 text-red-500" />
           <h1 className="text-2xl md:text-3xl font-extrabold text-white">My List</h1>
@@ -77,9 +77,9 @@ export function CategoryGridView({ mode }: CategoryGridViewProps) {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-3 sm:gap-4">
             {mapped.map((item) => (
-              <MediaCard key={`${item.mediaType}-${item.id}`} item={item} />
+              <MediaCard key={`${item.mediaType}-${item.id}`} item={item} fullWidth />
             ))}
           </div>
         )}
@@ -88,7 +88,7 @@ export function CategoryGridView({ mode }: CategoryGridViewProps) {
   }
 
   return (
-    <div className="max-w-[1680px] mx-auto px-6 md:px-10 pt-24 pb-16 space-y-6">
+    <div className="max-w-[1680px] mx-auto px-4 md:px-10 pt-20 md:pt-24 pb-28 md:pb-16 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           {mode === "tv" ? (
@@ -150,9 +150,9 @@ export function CategoryGridView({ mode }: CategoryGridViewProps) {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-3 sm:gap-4">
             {items.map((item) => (
-              <MediaCard key={`${item.mediaType}-${item.id}`} item={item} />
+              <MediaCard key={`${item.mediaType}-${item.id}`} item={item} fullWidth />
             ))}
           </div>
 

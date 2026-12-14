@@ -27,7 +27,7 @@ export function HeroBillboard({ media }: HeroBillboardProps) {
   };
 
   return (
-    <section className="relative w-full h-[78vh] min-h-[540px] max-h-[820px] overflow-hidden select-none">
+    <section className="relative w-full h-[64vh] min-h-[430px] sm:h-[78vh] sm:min-h-[540px] max-h-[820px] overflow-hidden select-none">
       {backdrop ? (
         <img
           src={backdrop}
@@ -43,8 +43,8 @@ export function HeroBillboard({ media }: HeroBillboardProps) {
       <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B0F] via-[#0B0B0F]/30 to-transparent" />
       <div className="absolute inset-0 bg-gradient-to-b from-[#0B0B0F]/60 via-transparent to-transparent" />
 
-      <div className="relative z-10 h-full max-w-[1680px] mx-auto px-6 md:px-10 flex flex-col justify-end pb-16 md:pb-20">
-        <div className="max-w-2xl space-y-4">
+      <div className="relative z-10 h-full max-w-[1680px] mx-auto px-4 md:px-10 flex flex-col justify-end pb-10 sm:pb-16 md:pb-20">
+        <div className="max-w-2xl space-y-3 sm:space-y-4">
           <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold uppercase tracking-wider">
             <span className="px-2.5 py-1 rounded bg-red-600/90 text-white shadow">
               {media.mediaType === "tv" ? "Trending Series" : "Trending Film"}
@@ -73,7 +73,7 @@ export function HeroBillboard({ media }: HeroBillboardProps) {
             )}
           </div>
 
-          <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white drop-shadow-2xl leading-[1.06]">
+          <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight text-white drop-shadow-2xl leading-[1.06]">
             {media.title}
           </h1>
 

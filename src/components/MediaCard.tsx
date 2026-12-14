@@ -5,9 +5,10 @@ import type { MediaItem } from "../types/media";
 
 interface MediaCardProps {
   item: MediaItem;
+  fullWidth?: boolean;
 }
 
-export function MediaCard({ item }: MediaCardProps) {
+export function MediaCard({ item, fullWidth = false }: MediaCardProps) {
   const { openDetails, isWatchlisted, toggleWatchlist, startPlayback } =
     useAppStore();
   const inList = isWatchlisted(item.id, item.mediaType);
@@ -17,7 +18,11 @@ export function MediaCard({ item }: MediaCardProps) {
   return (
     <div
       onClick={() => openDetails(item.id, item.mediaType)}
-      className="group relative flex-shrink-0 w-[160px] sm:w-[185px] md:w-[200px] aspect-[2/3] rounded-xl overflow-hidden bg-[#14141A] border border-white/6 cursor-pointer transition-all duration-300 ease-out hover:scale-[1.06] hover:z-20 hover:border-white/25 hover:shadow-2xl hover:shadow-black/80"
+      className={`group relative ${
+        fullWidth
+          ? "w-full"
+          : "flex-shrink-0 w-[138px] sm:w-[185px] md:w-[200px]"
+      } aspect-[2/3] rounded-xl overflow-hidden bg-[#14141A] border border-white/6 cursor-pointer transition-all duration-300 ease-out md:hover:scale-[1.06] hover:z-20 hover:border-white/25 hover:shadow-2xl hover:shadow-black/80`}
     >
       {poster ? (
         <img
@@ -45,8 +50,15 @@ export function MediaCard({ item }: MediaCardProps) {
         )}
       </div>
 
+      {/* Title caption on touch / hover overlay on desktop */}
+      <div className="md:hidden absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-2.5 pt-8 pointer-events-none">
+        <h3 className="text-xs font-bold text-white line-clamp-1 leading-snug">
+          {item.title}
+        </h3>
+      </div>
+
       {/* Hover overlay */}
-      <div className="absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-250 flex flex-col justify-end p-3">
+      <div className="hidden md:flex absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-250 flex-col justify-end p-3">
         <h3 className="text-sm font-bold text-white line-clamp-2 leading-snug mb-1">
           {item.title}
         </h3>

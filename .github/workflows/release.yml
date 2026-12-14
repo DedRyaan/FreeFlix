@@ -136,13 +136,10 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Initialize Android project & allow local 127.0.0.1 proxy traffic
+      - name: Initialize Android project & apply FreeFlix Android patches
         run: |
           npx tauri android init --skip-targets-install
-          MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
-            sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
-          fi
+          python3 .github/scripts/patch-android.py
 
       - name: Build Android APK
         env:
