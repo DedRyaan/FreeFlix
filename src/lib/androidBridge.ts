@@ -4,6 +4,7 @@ export interface FreeFlixAndroidBridge {
   enterPortraitPlayer?: () => void;
   exitPlayer?: () => void;
   finishApp?: () => void;
+  openExternalUrl?: (url: string) => void;
 }
 
 declare global {

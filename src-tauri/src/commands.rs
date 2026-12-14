@@ -577,6 +577,25 @@ fn build_updater(
         .map_err(|e| AppError::Internal(format!("Updater init failed: {e}")))
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn is_newer_semver(remote: &str, current: &str) -> bool {
+    let parse = |s: &str| -> (u64, u64, u64) {
+        let clean = s.trim().trim_start_matches('v');
+        let mut parts = clean.split('.').map(|p| {
+            p.split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|d| d.parse::<u64>().ok())
+                .unwrap_or(0)
+        });
+        (
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+        )
+    };
+    parse(remote) > parse(current)
+}
+
 #[tauri::command]
 pub async fn check_for_updates(
     app: tauri::AppHandle,
@@ -584,13 +603,51 @@ pub async fn check_for_updates(
 ) -> AppResult<UpdateCheckResult> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        let _ = state;
+        let current_version = app.package_info().version.to_string();
+        let manifest_url = state
+            .db
+            .get_setting("update_manifest_url")
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                "https://github.com/DedRyaan/FreeFlix/releases/latest/download/latest.json".into()
+            });
+
+        let resp = state
+            .http
+            .get(&manifest_url)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| AppError::Internal(format!("Update check failed: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(AppError::Internal(format!(
+                "Update manifest returned HTTP {}",
+                resp.status().as_u16()
+            )));
+        }
+
+        let json: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| AppError::Internal(format!("Invalid update manifest: {e}")))?;
+
+        let remote_version = json
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&current_version)
+            .to_string();
+        let available = is_newer_semver(&remote_version, &current_version);
+
         return Ok(UpdateCheckResult {
-            available: false,
-            current_version: app.package_info().version.to_string(),
-            version: None,
-            body: None,
-            date: None,
+            available,
+            current_version,
+            version: if available { Some(remote_version) } else { None },
+            body: json.get("notes").and_then(|v| v.as_str()).map(str::to_string),
+            date: json.get("pub_date").and_then(|v| v.as_str()).map(str::to_string),
         });
     }
 

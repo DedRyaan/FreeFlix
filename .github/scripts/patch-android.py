@@ -4,11 +4,14 @@
 import glob
 import os
 import re
+import shutil
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ANDROID_DIR = os.path.join(ROOT, "src-tauri", "gen", "android")
 MANIFEST_PATH = os.path.join(ANDROID_DIR, "app", "src", "main", "AndroidManifest.xml")
+ANDROID_RES_DIR = os.path.join(ANDROID_DIR, "app", "src", "main", "res")
+ANDROID_ICONS_SRC = os.path.join(ROOT, "src-tauri", "icons", "android")
 
 
 def patch_manifest() -> None:
@@ -69,9 +72,11 @@ def patch_main_activity() -> None:
     kt_source = f"""{pkg_line}
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -224,6 +229,16 @@ class MainActivity : TauriActivity() {{
         moveTaskToBack(true)
       }}
     }}
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String) {{
+      runOnUiThread {{
+        try {{
+          val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+          startActivity(intent)
+        }} catch (_: Exception) {{}}
+      }}
+    }}
   }}
 }}
 """
@@ -233,6 +248,45 @@ class MainActivity : TauriActivity() {{
     print(f"Patched {kt_path}")
 
 
+def patch_android_icons() -> None:
+    if not os.path.isdir(ANDROID_ICONS_SRC):
+        print(f"No android icons directory at {ANDROID_ICONS_SRC}, skipping icon copy")
+        return
+
+    for root, _dirs, files in os.walk(ANDROID_ICONS_SRC):
+        rel = os.path.relpath(root, ANDROID_ICONS_SRC)
+        dest_dir = os.path.join(ANDROID_RES_DIR, rel)
+        os.makedirs(dest_dir, exist_ok=True)
+        for fname in files:
+            src_file = os.path.join(root, fname)
+            dst_file = os.path.join(dest_dir, fname)
+            shutil.copy2(src_file, dst_file)
+
+    anydpi_dir = os.path.join(ANDROID_RES_DIR, "mipmap-anydpi-v26")
+    os.makedirs(anydpi_dir, exist_ok=True)
+    adaptive_xml = """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+  <background android:drawable="@color/ic_launcher_background"/>
+</adaptive-icon>
+"""
+    for fname in ("ic_launcher.xml", "ic_launcher_round.xml"):
+        with open(os.path.join(anydpi_dir, fname), "w", encoding="utf-8") as f:
+            f.write(adaptive_xml)
+
+    values_dir = os.path.join(ANDROID_RES_DIR, "values")
+    os.makedirs(values_dir, exist_ok=True)
+    with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+        f.write(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<resources>\n'
+            '  <color name="ic_launcher_background">#0B0B0F</color>\n'
+            '</resources>\n'
+        )
+    print(f"Synced FreeFlix adaptive icons into {ANDROID_RES_DIR}")
+
+
 if __name__ == "__main__":
     patch_manifest()
     patch_main_activity()
+    patch_android_icons()

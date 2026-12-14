@@ -147,25 +147,41 @@ jobs:
         run: |
           npx tauri android build --apk --target aarch64
 
-      - name: Sign Android APK for sideloading
+      - name: Sign Android APK with persistent release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           mkdir -p dist-artifacts
-          APK_RAW=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          APK_RAW=$(find src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" | head -n 1)
+          if [ -z "$APK_RAW" ]; then
+            APK_RAW=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          fi
           echo "Found APK: $APK_RAW"
           APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
           ZIPALIGN="$ANDROID_HOME/build-tools/34.0.0/zipalign"
-          if echo "$APK_RAW" | grep -q "unsigned"; then
-            keytool -genkeypair -v -keystore freeflix-release.jks -alias freeflix \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass freeflixpass -keypass freeflixpass \
-              -dname "CN=FreeFlix, OU=Desktop, O=FreeFlix, L=Internet, S=Net, C=US"
-            "$ZIPALIGN" -f -p 4 "$APK_RAW" aligned.apk
-            "$APKSIGNER" sign --ks freeflix-release.jks --ks-key-alias freeflix \
-              --ks-pass pass:freeflixpass --key-pass pass:freeflixpass \
-              --out "dist-artifacts/FreeFlix_android_arm64.apk" aligned.apk
+          "$ZIPALIGN" -f -p 4 "$APK_RAW" aligned.apk
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > freeflix-release.jks
+            "$APKSIGNER" sign \
+              --ks freeflix-release.jks \
+              --ks-key-alias "${ANDROID_KEY_ALIAS:-freeflix}" \
+              --ks-pass env:ANDROID_KEYSTORE_PASS \
+              --key-pass env:ANDROID_KEY_PASS \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "dist-artifacts/FreeFlix_android_arm64.apk" \
+              aligned.apk
           else
-            cp "$APK_RAW" "dist-artifacts/FreeFlix_android_arm64.apk"
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret missing" >&2
+            exit 1
           fi
+
+          "$APKSIGNER" verify --print-certs "dist-artifacts/FreeFlix_android_arm64.apk"
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4

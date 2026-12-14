@@ -1,5 +1,6 @@
 import { Check, Download, KeyRound, RefreshCw, Save, Server, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isAndroidPlatform } from "../lib/androidBridge";
 import { api, type ProxyStats, type UpdateCheckResult } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
 
@@ -128,6 +129,19 @@ export function SettingsModal() {
   };
 
   const handleInstallUpdate = async () => {
+    if (isAndroidPlatform()) {
+      const targetVer = updateInfo?.version ? `v${updateInfo.version}` : "latest";
+      const apkUrl =
+        targetVer === "latest"
+          ? "https://github.com/DedRyaan/FreeFlix/releases/latest/download/FreeFlix_android_arm64.apk"
+          : `https://github.com/DedRyaan/FreeFlix/releases/download/${targetVer}/FreeFlix_android_arm64.apk`;
+      if (window.FreeFlixAndroid?.openExternalUrl) {
+        window.FreeFlixAndroid.openExternalUrl(apkUrl);
+      } else {
+        window.open(apkUrl, "_blank");
+      }
+      return;
+    }
     setInstallingUpdate(true);
     setUpdateMessage("Downloading and verifying signed update...");
     try {
@@ -535,7 +549,13 @@ export function SettingsModal() {
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{installingUpdate ? "Installing..." : "Install & Restart"}</span>
+                  <span>
+                    {isAndroidPlatform()
+                      ? "Download APK"
+                      : installingUpdate
+                      ? "Installing..."
+                      : "Install & Restart"}
+                  </span>
                 </button>
               </div>
             )}
