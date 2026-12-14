@@ -27,7 +27,7 @@ export function HeroBillboard({ media }: HeroBillboardProps) {
   };
 
   return (
-    <section className="relative w-full h-[64vh] min-h-[430px] sm:h-[78vh] sm:min-h-[540px] max-h-[820px] overflow-hidden select-none">
+    <section className="relative w-full h-[56vh] min-h-[380px] sm:h-[78vh] sm:min-h-[540px] max-h-[820px] overflow-hidden select-none">
       {backdrop ? (
         <img
           src={backdrop}
@@ -94,10 +94,10 @@ export function HeroBillboard({ media }: HeroBillboardProps) {
             {media.overview}
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1 sm:pt-2">
             <button
               onClick={handlePlay}
-              className="flex items-center gap-2.5 px-7 py-3 rounded-lg bg-white text-black font-bold text-sm hover:bg-zinc-200 active:scale-[0.98] transition-all shadow-xl cursor-pointer"
+              className="flex items-center gap-2 px-5 py-2.5 sm:px-7 sm:py-3 rounded-lg bg-white text-black font-bold text-sm hover:bg-zinc-200 active:scale-[0.98] transition-all shadow-xl cursor-pointer"
             >
               <Play className="w-5 h-5 fill-black" />
               <span>Play</span>

@@ -7,6 +7,8 @@ export interface FreeFlixAndroidBridge {
   openExternalUrl?: (url: string) => void;
 }
 
+declare const __FREEFLIX_ANDROID_BUILD__: boolean | undefined;
+
 declare global {
   interface Window {
     FreeFlixAndroid?: FreeFlixAndroidBridge;
@@ -14,7 +16,16 @@ declare global {
   }
 }
 
+export function isAndroidBuild(): boolean {
+  try {
+    return typeof __FREEFLIX_ANDROID_BUILD__ !== "undefined" && Boolean(__FREEFLIX_ANDROID_BUILD__);
+  } catch {
+    return false;
+  }
+}
+
 export function isAndroidPlatform(): boolean {
+  if (isAndroidBuild()) return true;
   if (typeof window === "undefined") return false;
   if (window.FreeFlixAndroid?.isAndroid?.()) return true;
   return /android/i.test(navigator.userAgent || "");
@@ -22,7 +33,11 @@ export function isAndroidPlatform(): boolean {
 
 export function isTouchPhoneViewport(): boolean {
   if (typeof window === "undefined") return false;
-  return isAndroidPlatform() || window.matchMedia("(max-width: 767px)").matches;
+  return (
+    isAndroidPlatform() ||
+    window.matchMedia("(max-width: 767px)").matches ||
+    window.matchMedia("(pointer: coarse)").matches
+  );
 }
 
 export function enterAndroidFullscreenLandscape(): void {
@@ -31,6 +46,12 @@ export function enterAndroidFullscreenLandscape(): void {
     if (window.FreeFlixAndroid?.enterFullscreenLandscape) {
       window.FreeFlixAndroid.enterFullscreenLandscape();
       return;
+    }
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    if (!document.fullscreenElement) {
+      (docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.())?.catch?.(() => {});
     }
     const orientation = screen.orientation as ScreenOrientation & {
       lock?: (orientation: string) => Promise<void>;
@@ -63,6 +84,9 @@ export function exitAndroidPlayerMode(): void {
     if (window.FreeFlixAndroid?.exitPlayer) {
       window.FreeFlixAndroid.exitPlayer();
       return;
+    }
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
     }
     screen.orientation?.unlock?.();
   } catch {

@@ -4,8 +4,11 @@ import tailwindcss from "@tailwindcss/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig(async () => ({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
+  define: {
+    __FREEFLIX_ANDROID_BUILD__: JSON.stringify(mode === "android"),
+  },
   clearScreen: false,
   server: {
     port: 1420,

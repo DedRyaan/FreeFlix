@@ -1,11 +1,12 @@
 {
   "name": "freeflix",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:android": "tsc && vite build --mode android",
     "preview": "vite preview",
     "tauri": "tauri"
   },

@@ -193,7 +193,7 @@ export function DetailsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md overflow-y-auto flex justify-center p-4 md:p-8"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md overflow-y-auto flex justify-center p-2 sm:p-4 md:p-8"
       onClick={closeDetails}
     >
       <div
@@ -230,7 +230,7 @@ export function DetailsModal() {
         {details && !loading && (
           <>
             {/* Backdrop / Trailer Header */}
-            <div className="relative h-[320px] sm:h-[400px] bg-black">
+            <div className="relative h-[230px] sm:h-[380px] bg-black">
               {showTrailer && details.trailerKey ? (
                 <iframe
                   src={`https://www.youtube-nocookie.com/embed/${details.trailerKey}?autoplay=1&rel=0`}
@@ -253,8 +253,8 @@ export function DetailsModal() {
               )}
 
               {!showTrailer && (
-                <div className="absolute bottom-6 left-6 right-6 space-y-3">
-                  <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight drop-shadow-xl">
+                <div className="absolute bottom-4 sm:bottom-6 left-4 sm:left-6 right-4 sm:right-6 space-y-2.5 sm:space-y-3">
+                  <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight drop-shadow-xl">
                     {details.title}
                   </h2>
                   {details.tagline && (
@@ -314,7 +314,7 @@ export function DetailsModal() {
               )}
             </div>
 
-            <div className="p-6 md:p-8 space-y-8">
+            <div className="p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-8">
               {/* Metadata & Synopsis */}
               <div className="grid md:grid-cols-3 gap-6">
                 <div className="md:col-span-2 space-y-3">

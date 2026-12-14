@@ -254,8 +254,12 @@ export function VideoPlayerModal() {
   // Track device orientation and viewport width for mobile Portrait <-> Landscape switching
   useEffect(() => {
     const updateViewport = () => {
-      setIsPortraitViewport(window.matchMedia("(orientation: portrait)").matches);
+      const portrait = window.matchMedia("(orientation: portrait)").matches;
+      setIsPortraitViewport(portrait);
       setIsNarrowScreen(window.innerWidth < 900);
+      if (isAndroid) {
+        setIsFullscreen(!portrait);
+      }
     };
     updateViewport();
     window.addEventListener("resize", updateViewport);
@@ -264,7 +268,7 @@ export function VideoPlayerModal() {
       window.removeEventListener("resize", updateViewport);
       window.removeEventListener("orientationchange", updateViewport);
     };
-  }, []);
+  }, [isAndroid]);
 
   // Automatically enter landscape immersive fullscreen when playing on Android
   useEffect(() => {
@@ -272,12 +276,14 @@ export function VideoPlayerModal() {
     if (isAndroid) {
       enterAndroidFullscreenLandscape();
       setIsFullscreen(true);
-    }
-    return () => {
-      if (isAndroid) {
+      const t = window.setTimeout(() => {
+        enterAndroidFullscreenLandscape();
+      }, 150);
+      return () => {
+        window.clearTimeout(t);
         exitAndroidPlayerMode();
-      }
-    };
+      };
+    }
   }, [playerSession?.tmdbId, isAndroid]);
 
   // Sync defaults from settings when session opens
@@ -1722,6 +1728,7 @@ export function VideoPlayerModal() {
     <div
       ref={containerRef}
       onMouseMove={bumpControls}
+      onTouchStart={bumpControls}
       className={`fixed inset-0 z-50 bg-black flex flex-col select-none ${
         controlsVisible || !useNetflixHud || showPortraitCompanion
           ? "cursor-default"
@@ -1732,21 +1739,21 @@ export function VideoPlayerModal() {
       <div
         className={
           showPortraitCompanion
-            ? "relative w-full aspect-video bg-black shrink-0 overflow-hidden"
+            ? "relative w-full aspect-video bg-black shrink-0"
             : `relative flex-1 min-h-0 w-full flex items-center justify-center bg-black overflow-hidden ${
                 isPipMode ? "group" : ""
               }`
         }
       >
-      {/* Top Bar: Auto-fading floating overlay once Netflix HUD is active; slim docked pre-play bar before playback starts */}
+      {/* Top Bar: Auto-fading floating overlay once Netflix HUD is active; compact bar in Host UI */}
       {!isPipMode && (
       <div
         className={
-          useNetflixHud
-            ? `absolute top-0 inset-x-0 z-20 p-3 sm:p-5 bg-gradient-to-b from-black/85 via-black/35 to-transparent transition-opacity duration-300 flex items-center justify-between gap-2 sm:gap-4 pointer-events-none ${
+          useNetflixHud || (isPhoneLayout && embedStreamStarted)
+            ? `absolute top-0 inset-x-0 z-20 p-2.5 sm:p-5 bg-gradient-to-b from-black/85 via-black/35 to-transparent transition-opacity duration-300 flex items-center justify-between gap-2 sm:gap-4 pointer-events-none ${
                 controlsVisible || !playing || openMenu ? "opacity-100" : "opacity-0"
               }`
-            : "absolute top-0 inset-x-0 h-11 z-30 px-3 sm:px-4 bg-[#0D0D13]/95 border-b border-white/10 flex items-center justify-between gap-2 sm:gap-3"
+            : "absolute top-0 inset-x-0 h-11 z-30 px-2.5 sm:px-4 bg-[#0D0D13]/95 border-b border-white/10 flex items-center justify-between gap-2 sm:gap-3"
         }
       >
         <div className="flex items-center gap-3 min-w-0 pointer-events-auto">
@@ -1772,7 +1779,7 @@ export function VideoPlayerModal() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 justify-end pointer-events-auto">
+        <div className="flex items-center gap-1.5 sm:gap-2 justify-end pointer-events-auto shrink-0 max-w-[66%] sm:max-w-none overflow-x-auto no-scrollbar">
           {/* Auto-Skip Intro Quick Toggle (TV) */}
           {playerSession.mediaType === "tv" && (
             <button
@@ -1893,13 +1900,16 @@ export function VideoPlayerModal() {
                 setUseIspTunnel((v) => !v);
                 setEmbedReloadKey((k) => k + 1);
               }}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
                 useIspTunnel
                   ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
                   : "bg-white/10 border-white/15 text-zinc-200 hover:bg-white/20"
               }`}
               title="Route iframe through FreeFlix DoH 1.1.1.1 proxy to bypass ISP blocks"
             >
+              <span className="sm:hidden">
+                {useIspTunnel ? "DoH: ON" : "ISP"}
+              </span>
               <span className="hidden sm:inline">
                 {useIspTunnel ? "DoH Tunnel: ON" : "Bypass ISP"}
               </span>
@@ -1909,7 +1919,7 @@ export function VideoPlayerModal() {
           {isEmbedSource && (
             <button
               onClick={() => setCleanEmbedHud((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
                 cleanEmbedHud
                   ? "bg-white/10 border-white/15 text-zinc-200 hover:bg-white/20"
                   : "bg-amber-500/20 border-amber-400/40 text-amber-200"
@@ -1921,6 +1931,9 @@ export function VideoPlayerModal() {
               }
             >
               <Monitor className="w-3.5 h-3.5" />
+              <span className="sm:hidden">
+                {cleanEmbedHud ? "Host" : "HUD"}
+              </span>
               <span className="hidden sm:inline">
                 {cleanEmbedHud ? "Host UI" : "Netflix HUD"}
               </span>
@@ -2130,27 +2143,60 @@ export function VideoPlayerModal() {
         />
       )}
 
-      {/* Touch-friendly Center Play/Pause Button on Phone HUD */}
+      {/* Subtle restore-controls pill when phone Host UI hides the top bar */}
+      {!isPipMode && isPhoneLayout && !useNetflixHud && embedStreamStarted && !controlsVisible && playing && (
+        <button
+          onClick={bumpControls}
+          aria-label="Show player bar"
+          className="absolute top-2.5 right-2.5 z-30 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white/85"
+        >
+          HUD
+        </button>
+      )}
+
+      {/* Touch-friendly Center Transport Cluster on Phone HUD */}
       {isPhoneLayout &&
         !isPipMode &&
         useNetflixHud &&
         !playbackFinished &&
         !resolvingStream &&
         (controlsVisible || !playing) && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              togglePlay();
-            }}
-            aria-label={playing ? "Pause" : "Play"}
-            className="absolute inset-0 m-auto z-20 w-14 h-14 rounded-full bg-black/70 border border-white/25 backdrop-blur-md flex items-center justify-center text-white shadow-2xl cursor-pointer active:scale-95 transition-transform"
-          >
-            {playing ? (
-              <Pause className="w-7 h-7" />
-            ) : (
-              <Play className="w-7 h-7 fill-white ml-0.5" />
-            )}
-          </button>
+          <div className="absolute inset-0 m-auto z-20 flex items-center justify-center gap-7 sm:gap-10 pointer-events-none">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                seekBy(-10);
+              }}
+              aria-label="Rewind 10 seconds"
+              className="pointer-events-auto w-11 h-11 rounded-full bg-black/60 border border-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-xl cursor-pointer active:scale-95 transition-transform"
+            >
+              <RotateCcw className="w-5 h-5" />
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePlay();
+              }}
+              aria-label={playing ? "Pause" : "Play"}
+              className="pointer-events-auto w-14 h-14 rounded-full bg-black/75 border border-white/25 backdrop-blur-md flex items-center justify-center text-white shadow-2xl cursor-pointer active:scale-95 transition-transform"
+            >
+              {playing ? (
+                <Pause className="w-7 h-7" />
+              ) : (
+                <Play className="w-7 h-7 fill-white ml-0.5" />
+              )}
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                seekBy(10);
+              }}
+              aria-label="Forward 10 seconds"
+              className="pointer-events-auto w-11 h-11 rounded-full bg-black/60 border border-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-xl cursor-pointer active:scale-95 transition-transform"
+            >
+              <RotateCw className="w-5 h-5" />
+            </button>
+          </div>
         )}
 
       {/* Post-Play Suggested Watches Button near end of Movie or Series Finale */}
@@ -2207,7 +2253,13 @@ export function VideoPlayerModal() {
 
       {/* In-Player Season & Episode Selector Drawer (TV Shows) */}
       {!isPipMode && playerSession.mediaType === "tv" && openMenu === "episodes" && (
-        <div className="absolute right-4 bottom-24 z-40 w-[340px] sm:w-[400px] max-h-[65vh] flex flex-col rounded-2xl bg-[#14141A]/96 backdrop-blur-xl border border-white/12 shadow-2xl overflow-hidden">
+        <div
+          className={
+            showPortraitCompanion
+              ? "fixed inset-x-3 bottom-3 z-50 max-h-[60vh] flex flex-col rounded-2xl bg-[#14141A]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden"
+              : "absolute inset-x-3 sm:inset-x-auto sm:right-4 bottom-16 sm:bottom-24 z-40 sm:w-[400px] max-h-[65vh] flex flex-col rounded-2xl bg-[#14141A]/96 backdrop-blur-xl border border-white/12 shadow-2xl overflow-hidden"
+          }
+        >
           <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ListVideo className="w-4 h-4 text-red-500" />
@@ -2695,8 +2747,8 @@ export function VideoPlayerModal() {
               : "opacity-0 pointer-events-none"
           }`}
         >
-          {/* Seek Bar with buffered-range indicator */}
-          <div className="mb-3">
+          {/* Seek Bar with buffered-range indicator + larger mobile touch hit target */}
+          <div className="mb-2 sm:mb-3 py-1.5 -my-1.5">
             <div className="relative h-1.5 hover:h-2.5 transition-all rounded-full bg-white/20 cursor-pointer group/seek">
               <div
                 className="absolute inset-y-0 left-0 rounded-full bg-white/35 transition-all"
@@ -2724,30 +2776,30 @@ export function VideoPlayerModal() {
                   bumpControls();
                 }}
                 aria-label="Seek timeline"
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                className="absolute -top-3 -bottom-3 inset-x-0 w-full h-8 opacity-0 cursor-pointer"
               />
             </div>
           </div>
 
           {/* Controls row */}
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-2 sm:gap-4">
             {/* Left controls */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1 sm:gap-3 min-w-0">
               <button
                 onClick={togglePlay}
-                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
                 title={playing ? "Pause (Space)" : "Play (Space)"}
               >
                 {playing ? (
-                  <Pause className="w-5 h-5" />
+                  <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
                 ) : (
-                  <Play className="w-5 h-5 fill-current" />
+                  <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
                 )}
               </button>
 
               <button
                 onClick={() => seekBy(-10)}
-                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                className="hidden sm:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-zinc-200 cursor-pointer"
                 title="Rewind 10s (Left Arrow)"
               >
                 <RotateCcw className="w-4 h-4" />
@@ -2755,7 +2807,7 @@ export function VideoPlayerModal() {
 
               <button
                 onClick={() => seekBy(10)}
-                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                className="hidden sm:flex w-9 h-9 rounded-full hover:bg-white/10 items-center justify-center text-zinc-200 cursor-pointer"
                 title="Forward 10s (Right Arrow)"
               >
                 <RotateCw className="w-4 h-4" />
@@ -2796,13 +2848,13 @@ export function VideoPlayerModal() {
                 />
               </div>
 
-              <span className="text-xs font-mono text-zinc-300 ml-2">
+              <span className="text-[11px] sm:text-xs font-mono text-zinc-300 ml-1 sm:ml-2 truncate tabular-nums">
                 {formatTime(currentTime)} / {formatTime(duration)}
               </span>
             </div>
 
             {/* Right controls */}
-            <div className="flex items-center gap-2 relative">
+            <div className="flex items-center gap-0.5 sm:gap-2 relative shrink-0">
               {playerSession.mediaType === "tv" && !introSkipped && (
                 <button
                   onClick={() => performSkipIntro(introWindow.end)}
@@ -2849,7 +2901,7 @@ export function VideoPlayerModal() {
                   title="Seasons & Episodes"
                 >
                   <ListVideo className="w-4 h-4" />
-                  Episodes
+                  <span className="hidden md:inline">Episodes</span>
                 </button>
               )}
               {/* Speed */}
@@ -2863,7 +2915,13 @@ export function VideoPlayerModal() {
                   {playbackRate}x
                 </button>
                 {openMenu === "speed" && (
-                  <div className="absolute bottom-11 right-0 w-28 rounded-xl bg-[#14141A]/95 border border-white/10 p-1.5 shadow-2xl">
+                  <div
+                    className={
+                      showPortraitCompanion
+                        ? "fixed inset-x-3 bottom-3 z-50 rounded-2xl bg-[#14141A]/98 backdrop-blur-xl border border-white/15 p-2 shadow-2xl grid grid-cols-4 gap-1.5"
+                        : "absolute bottom-11 right-0 w-28 rounded-xl bg-[#14141A]/95 border border-white/10 p-1.5 shadow-2xl"
+                    }
+                  >
                     {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((rate) => (
                       <button
                         key={rate}
@@ -2902,7 +2960,13 @@ export function VideoPlayerModal() {
                     </span>
                   </button>
                   {openMenu === "subtitles" && (
-                    <div className="absolute bottom-11 right-0 w-72 max-w-[calc(100vw-2rem)] rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-3 shadow-2xl space-y-3 z-40">
+                    <div
+                      className={
+                        showPortraitCompanion
+                          ? "fixed inset-x-3 bottom-3 z-50 max-h-[58vh] overflow-y-auto rounded-2xl bg-[#14141A]/98 backdrop-blur-xl border border-white/15 p-3.5 shadow-2xl space-y-3"
+                          : "absolute bottom-11 right-0 w-72 max-w-[calc(100vw-2rem)] max-h-[65vh] overflow-y-auto rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-3 shadow-2xl space-y-3 z-40"
+                      }
+                    >
                       <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                           {activeSource?.providerName || "Source"} Captions
@@ -3123,7 +3187,13 @@ export function VideoPlayerModal() {
                     </span>
                   </button>
                   {openMenu === "quality" && (
-                    <div className="absolute bottom-11 right-0 w-56 max-w-[calc(100vw-2rem)] rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-2 shadow-2xl space-y-2 z-40">
+                    <div
+                      className={
+                        showPortraitCompanion
+                          ? "fixed inset-x-3 bottom-3 z-50 max-h-[58vh] overflow-y-auto rounded-2xl bg-[#14141A]/98 backdrop-blur-xl border border-white/15 p-3 shadow-2xl space-y-2.5"
+                          : "absolute bottom-11 right-0 w-56 max-w-[calc(100vw-2rem)] max-h-[65vh] overflow-y-auto rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-2 shadow-2xl space-y-2 z-40"
+                      }
+                    >
                       {activeQualities.length > 0 ? (
                         <div>
                           <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">

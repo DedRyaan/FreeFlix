@@ -115,12 +115,12 @@ export function SearchModal() {
       onClick={() => setSearchOpen(false)}
     >
       <div
-        className="w-full max-w-6xl mx-auto mt-10 px-6 flex flex-col max-h-[86vh]"
+        className="w-full max-w-6xl mx-auto mt-3 sm:mt-10 px-3 sm:px-6 flex flex-col max-h-[92vh] sm:max-h-[86vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search Input Bar */}
-        <div className="bg-[#14141A] border border-white/15 rounded-2xl p-4 shadow-2xl space-y-3">
-          <div className="flex items-center gap-3">
+        <div className="bg-[#14141A] border border-white/15 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
             <Search className="w-5 h-5 text-red-500 shrink-0" />
             <input
               ref={inputRef}
@@ -128,7 +128,7 @@ export function SearchModal() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search movies, TV shows, or filter by genre and year..."
-              className="w-full bg-transparent text-white placeholder-zinc-500 text-lg focus:outline-none"
+              className="w-full bg-transparent text-white placeholder-zinc-500 text-base sm:text-lg focus:outline-none"
             />
             {query && (
               <button

@@ -1,3 +1,6 @@
 {
-  "identifier": "com.freeflix.mobile"
+  "identifier": "com.freeflix.mobile",
+  "build": {
+    "beforeBuildCommand": "npm run build:android"
+  }
 }

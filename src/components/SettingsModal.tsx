@@ -158,14 +158,14 @@ export function SettingsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
       onClick={() => setSettingsOpen(false)}
     >
       <div
-        className="w-full max-w-xl max-h-[90vh] flex flex-col bg-[#14141A] border border-white/12 rounded-2xl shadow-2xl overflow-hidden"
+        className="w-full max-w-xl max-h-[92vh] sm:max-h-[90vh] flex flex-col bg-[#14141A] border border-white/12 rounded-2xl shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/10 flex items-center justify-between shrink-0">
           <h2 className="text-lg font-bold text-white">Settings</h2>
           <button
             onClick={() => setSettingsOpen(false)}
@@ -175,7 +175,7 @@ export function SettingsModal() {
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-6 space-y-5 overflow-y-auto">
+        <form onSubmit={handleSave} className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto">
           <div className="space-y-1.5">
             <label className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
               <span className="flex items-center gap-2">
@@ -510,7 +510,9 @@ export function SettingsModal() {
                   App Updates <span className="text-xs font-mono text-zinc-400">v{appVersion}</span>
                 </p>
                 <p className="text-xs text-zinc-500">
-                  Signed in-app updates via Tauri Updater (custom or GitHub Releases manifest)
+                  {isAndroidPlatform()
+                    ? "Dedicated Android Mobile build (com.freeflix.mobile) — checks GitHub Releases for new APKs"
+                    : "Signed in-app updates via Tauri Updater (custom or GitHub Releases manifest)"}
                 </p>
               </div>
               <button

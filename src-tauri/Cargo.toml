@@ -1,6 +1,6 @@
 [package]
 name = "freeflix"
-version = "0.5.1"
+version = "0.6.0"
 description = "High-performance Netflix-style desktop media streaming app"
 authors = ["FreeFlix"]
 edition = "2021"
