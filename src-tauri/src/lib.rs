@@ -767,7 +767,7 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
       return;
     }
     var host = (window.location.hostname || '').toLowerCase();
-    var isPrimeWireHost = host === 'primewire.mov' || host.endsWith('.primewire.mov');
+    var isPrimeWireHost = host.indexOf('primewire.') !== -1;
     var v = findActiveVideo();
     if (isPrimeWireHost) {
       // On PrimeWire wrapper frame, only hide its .bar once splash is gone and embed iframe is active
@@ -904,6 +904,193 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
     } catch (err) {}
   }, true);
 
+  var lastCapabilitiesSig = '';
+
+  function ensureVideoFitStyle(fit) {
+    try {
+      var st = document.getElementById('freeflix-video-fit-css');
+      if (!st) {
+        st = document.createElement('style');
+        st.id = 'freeflix-video-fit-css';
+        (document.head || document.documentElement).appendChild(st);
+      }
+      st.textContent = fit === 'cover'
+        ? 'video { object-fit: cover !important; }'
+        : '';
+    } catch (e) {}
+  }
+
+  function findJwPlayer() {
+    try {
+      if (typeof window.jwplayer === 'function') {
+        var jw = window.jwplayer();
+        if (jw && typeof jw.getState === 'function') return jw;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function findVideoJsPlayer() {
+    try {
+      if (window.videojs && typeof window.videojs.getAllPlayers === 'function') {
+        var all = window.videojs.getAllPlayers();
+        if (all && all.length > 0) return all[0];
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function findPlyrPlayer() {
+    try {
+      var el = document.querySelector('.plyr');
+      if (el && el.plyr) return el.plyr;
+    } catch (e) {}
+    return null;
+  }
+
+  function detectHostDomControls() {
+    var hasSettings = false;
+    var hasCaptions = false;
+    try {
+      var btns = document.querySelectorAll('button, [role="button"], .jw-icon, .vjs-menu-button');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        var txt = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + String(b.className || '') + ' ' + (b.textContent || '')).toLowerCase();
+        if (/quality|setting|gear|1080|720|resolution|server|source/.test(txt)) hasSettings = true;
+        if (/caption|subtitle|\bcc\b/.test(txt)) hasCaptions = true;
+      }
+    } catch (e) {}
+    return { hasSettings: hasSettings, hasCaptions: hasCaptions };
+  }
+
+  function collectAndPostCapabilities(v, force) {
+    try {
+      var jw = findJwPlayer();
+      var vjs = !jw ? findVideoJsPlayer() : null;
+      var plyr = (!jw && !vjs) ? findPlyrPlayer() : null;
+      var dom = detectHostDomControls();
+
+      var providerHint = jw ? 'jwplayer' : (vjs ? 'videojs' : (plyr ? 'plyr' : 'native'));
+      var qualities = [];
+      var currentQuality = -1;
+      var subtitles = [];
+      var currentSubtitle = -1;
+      var audioTracks = [];
+      var currentAudio = 0;
+
+      if (jw) {
+        try {
+          var jq = jw.getQualityLevels ? jw.getQualityLevels() : [];
+          var curQ = jw.getCurrentQuality ? jw.getCurrentQuality() : 0;
+          if (jq && jq.length > 1) {
+            for (var qi = 0; qi < jq.length; qi++) {
+              var lbl = jq[qi].label || (jq[qi].height ? (jq[qi].height + 'p') : ('Level ' + qi));
+              if (lbl.toLowerCase() === 'auto') continue;
+              qualities.push({ index: qi, label: lbl, height: jq[qi].height || 0 });
+            }
+            currentQuality = curQ === 0 && jq[0] && String(jq[0].label || '').toLowerCase() === 'auto' ? -1 : curQ;
+          }
+        } catch (e) {}
+        try {
+          var jc = jw.getCaptionsList ? jw.getCaptionsList() : [];
+          var curC = jw.getCurrentCaptions ? jw.getCurrentCaptions() : 0;
+          if (jc && jc.length > 0) {
+            for (var ci = 0; ci < jc.length; ci++) {
+              var clbl = jc[ci].label || jc[ci].name || ('Track ' + ci);
+              if (ci === 0 && /off|disable|none/i.test(clbl)) continue;
+              subtitles.push({ index: ci, label: clbl, lang: jc[ci].id || '' });
+            }
+            currentSubtitle = curC > 0 ? curC : -1;
+          }
+        } catch (e) {}
+        try {
+          var ja = jw.getAudioTracks ? jw.getAudioTracks() : [];
+          var curA = jw.getCurrentAudioTrack ? jw.getCurrentAudioTrack() : 0;
+          if (ja && ja.length > 1) {
+            for (var ai = 0; ai < ja.length; ai++) {
+              audioTracks.push({
+                index: ai,
+                label: ja[ai].name || ja[ai].label || ('Audio ' + (ai + 1)),
+                lang: ja[ai].language || ''
+              });
+            }
+            currentAudio = curA;
+          }
+        } catch (e) {}
+      } else {
+        if (vjs && typeof vjs.qualityLevels === 'function') {
+          try {
+            var ql = vjs.qualityLevels();
+            if (ql && ql.length > 1) {
+              var activeHeights = 0;
+              var onlyEnabledIdx = -1;
+              for (var vi = 0; vi < ql.length; vi++) {
+                var qitem = ql[vi];
+                if (qitem.enabled) { activeHeights++; onlyEnabledIdx = vi; }
+                qualities.push({
+                  index: vi,
+                  label: qitem.height ? (qitem.height + 'p') : ('Level ' + vi),
+                  height: qitem.height || 0
+                });
+              }
+              currentQuality = activeHeights === 1 ? onlyEnabledIdx : -1;
+            }
+          } catch (e) {}
+        } else if (plyr && plyr.config && plyr.config.quality && Array.isArray(plyr.config.quality.options) && plyr.config.quality.options.length > 1) {
+          try {
+            var opts = plyr.config.quality.options;
+            for (var pi = 0; pi < opts.length; pi++) {
+              qualities.push({ index: Number(opts[pi]), label: opts[pi] + 'p', height: Number(opts[pi]) || 0 });
+            }
+            currentQuality = Number(plyr.quality) || -1;
+          } catch (e) {}
+        }
+
+        if (v && v.textTracks && v.textTracks.length > 0) {
+          for (var ti = 0; ti < v.textTracks.length; ti++) {
+            var tt = v.textTracks[ti];
+            if (tt.kind && tt.kind !== 'subtitles' && tt.kind !== 'captions') continue;
+            subtitles.push({
+              index: ti,
+              label: tt.label || tt.language || ('Subtitles ' + (ti + 1)),
+              lang: tt.language || ''
+            });
+            if (tt.mode === 'showing') currentSubtitle = ti;
+          }
+        }
+        if (v && v.audioTracks && v.audioTracks.length > 1) {
+          for (var ati = 0; ati < v.audioTracks.length; ati++) {
+            var at = v.audioTracks[ati];
+            audioTracks.push({
+              index: ati,
+              label: at.label || at.language || ('Audio ' + (ati + 1)),
+              lang: at.language || ''
+            });
+            if (at.enabled) currentAudio = ati;
+          }
+        }
+      }
+
+      var payload = {
+        type: 'FREEFLIX_CAPABILITIES',
+        providerHint: providerHint,
+        qualities: qualities,
+        currentQuality: currentQuality,
+        subtitles: subtitles,
+        currentSubtitle: currentSubtitle,
+        audioTracks: audioTracks,
+        currentAudio: currentAudio,
+        hasHostSettings: dom.hasSettings,
+        hasHostCaptions: dom.hasCaptions
+      };
+      var sig = JSON.stringify(payload);
+      if (force || sig !== lastCapabilitiesSig) {
+        lastCapabilitiesSig = sig;
+        window.top.postMessage(payload, '*');
+      }
+    } catch (e) {}
+  }
+
   function postVideoEvent(name, v) {
     try {
       if (!v) return;
@@ -918,6 +1105,9 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
       } catch (err) {}
       if (cleanUIRequested) applyCleanHostUI();
       if (pipFitRequested) applyPipFitState();
+      if (name === 'loadedmetadata' || name === 'play' || name === 'durationchange' || Math.random() < 0.25) {
+        collectAndPostCapabilities(v, name === 'loadedmetadata');
+      }
       window.top.postMessage({
         type: 'FREEFLIX_VIDEO_EVENT',
         event: name,
@@ -977,6 +1167,58 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
     if (d.command === 'setPipFit') {
       pipFitRequested = !!d.value;
       applyPipFitState();
+    }
+    if (d.command === 'setFit') {
+      ensureVideoFitStyle(d.value);
+    }
+    if (d.command === 'queryCapabilities') {
+      collectAndPostCapabilities(findActiveVideo(), true);
+    }
+    if (d.command === 'setQuality' && typeof d.value === 'number') {
+      try {
+        var jwQ = findJwPlayer();
+        var vjsQ = !jwQ ? findVideoJsPlayer() : null;
+        var plyrQ = (!jwQ && !vjsQ) ? findPlyrPlayer() : null;
+        if (jwQ && typeof jwQ.setCurrentQuality === 'function') {
+          jwQ.setCurrentQuality(d.value < 0 ? 0 : d.value);
+        } else if (vjsQ && typeof vjsQ.qualityLevels === 'function') {
+          var ql = vjsQ.qualityLevels();
+          for (var qi = 0; qi < ql.length; qi++) {
+            ql[qi].enabled = (d.value < 0 || qi === d.value);
+          }
+        } else if (plyrQ) {
+          plyrQ.quality = d.value;
+        }
+        collectAndPostCapabilities(findActiveVideo(), true);
+      } catch (e) {}
+    }
+    if (d.command === 'setSubtitle' && typeof d.value === 'number') {
+      try {
+        var jwC = findJwPlayer();
+        var vSub = findActiveVideo();
+        if (jwC && typeof jwC.setCurrentCaptions === 'function') {
+          jwC.setCurrentCaptions(d.value < 0 ? 0 : d.value);
+        } else if (vSub && vSub.textTracks) {
+          for (var ti = 0; ti < vSub.textTracks.length; ti++) {
+            vSub.textTracks[ti].mode = (ti === d.value ? 'showing' : 'disabled');
+          }
+        }
+        collectAndPostCapabilities(vSub, true);
+      } catch (e) {}
+    }
+    if (d.command === 'setAudio' && typeof d.value === 'number') {
+      try {
+        var jwA = findJwPlayer();
+        var vAud = findActiveVideo();
+        if (jwA && typeof jwA.setCurrentAudioTrack === 'function') {
+          jwA.setCurrentAudioTrack(d.value);
+        } else if (vAud && vAud.audioTracks) {
+          for (var ai = 0; ai < vAud.audioTracks.length; ai++) {
+            vAud.audioTracks[ai].enabled = (ai === d.value);
+          }
+        }
+        collectAndPostCapabilities(vAud, true);
+      } catch (e) {}
     }
     var v = findActiveVideo();
     if (v) {

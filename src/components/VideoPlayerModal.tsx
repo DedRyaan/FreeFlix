@@ -164,6 +164,28 @@ export function VideoPlayerModal() {
   >(null);
   const [cleanEmbedHud, setCleanEmbedHud] = useState<boolean>(true);
   const [embedStreamStarted, setEmbedStreamStarted] = useState<boolean>(false);
+  const [videoFit, setVideoFit] = useState<"contain" | "cover">("contain");
+  const [hostCapabilities, setHostCapabilities] = useState<{
+    providerHint: string;
+    qualities: QualityOption[];
+    currentQuality: number;
+    subtitles: TrackOption[];
+    currentSubtitle: number;
+    audioTracks: TrackOption[];
+    currentAudio: number;
+    hasHostSettings: boolean;
+    hasHostCaptions: boolean;
+  }>({
+    providerHint: "native",
+    qualities: [],
+    currentQuality: -1,
+    subtitles: [],
+    currentSubtitle: -1,
+    audioTracks: [],
+    currentAudio: 0,
+    hasHostSettings: false,
+    hasHostCaptions: false,
+  });
   const [seasonsList, setSeasonsList] = useState<SeasonSummary[]>([]);
   const [mediaDetails, setMediaDetails] = useState<MediaDetails | null>(null);
   const [drawerSeason, setDrawerSeason] = useState<number>(1);
@@ -196,6 +218,10 @@ export function VideoPlayerModal() {
   const isVidLink = activeSource?.providerName === "VidLink";
   const isVidSrc = activeSource?.providerName === "VidSrc";
   const isVidCore = activeSource?.providerName === "VidCore";
+  const supportsLanguageParam = isVidFast || isVidSrc || isVidCore;
+  const activeQualities = isEmbedSource ? hostCapabilities.qualities : qualities;
+  const activeSubtitles = isEmbedSource ? hostCapabilities.subtitles : subtitleTracks;
+  const activeAudioTracks = isEmbedSource ? hostCapabilities.audioTracks : audioTracks;
   const autoSkipCredits = settings?.auto_skip_credits !== "false";
   const isAndroid = isAndroidPlatform();
   const isPhoneLayout = isAndroid || isNarrowScreen;
@@ -272,6 +298,18 @@ export function VideoPlayerModal() {
     setEmbedReloadKey(0);
     setUseIspTunnel(settings?.isp_tunnel_mode === "always");
     setEmbedStreamStarted(false);
+    setVideoFit("contain");
+    setHostCapabilities({
+      providerHint: "native",
+      qualities: [],
+      currentQuality: -1,
+      subtitles: [],
+      currentSubtitle: -1,
+      audioTracks: [],
+      currentAudio: 0,
+      hasHostSettings: false,
+      hasHostCaptions: false,
+    });
     videoAspectRef.current = undefined;
     setDrawerSeason(playerSession.season || 1);
   }, [playerSession, settings]);
@@ -620,6 +658,21 @@ export function VideoPlayerModal() {
           { type: "FREEFLIX_VIDEO_CMD", command: "setPipFit", value: Boolean(value) },
           "*"
         );
+        return;
+      } else if (action === "setFitCover") {
+        win.postMessage(
+          { type: "FREEFLIX_VIDEO_CMD", command: "setFit", value: value ? "cover" : "contain" },
+          "*"
+        );
+        return;
+      } else if (action === "queryCapabilities") {
+        win.postMessage({ type: "FREEFLIX_VIDEO_CMD", command: "queryCapabilities" }, "*");
+        return;
+      } else if (
+        (action === "setQuality" || action === "setSubtitle" || action === "setAudio") &&
+        value !== undefined
+      ) {
+        win.postMessage({ type: "FREEFLIX_VIDEO_CMD", command: action, value }, "*");
         return;
       } else if (action === "volume" && value !== undefined) {
         win.postMessage({ type: "FREEFLIX_VIDEO_CMD", command: "setVolume", value }, "*");
@@ -1005,6 +1058,17 @@ export function VideoPlayerModal() {
     }
     setPlaying(false);
     setEmbedStreamStarted(false);
+    setHostCapabilities({
+      providerHint: "native",
+      qualities: [],
+      currentQuality: -1,
+      subtitles: [],
+      currentSubtitle: -1,
+      audioTracks: [],
+      currentAudio: 0,
+      hasHostSettings: false,
+      hasHostCaptions: false,
+    });
     embedAutoplayPendingRef.current = true;
     let attempts = 0;
     const kick = window.setTimeout(() => {
@@ -1044,14 +1108,19 @@ export function VideoPlayerModal() {
     const enableClean = (cleanEmbedHud || isPipMode) && embedStreamStarted;
     sendEmbedCommand("setCleanUI", enableClean ? 1 : 0);
     sendEmbedCommand("setPipFit", isPipMode ? 1 : 0);
+    sendEmbedCommand("setFitCover", videoFit === "cover" ? 1 : 0);
+    if (embedStreamStarted) {
+      sendEmbedCommand("queryCapabilities");
+    }
     if (enableClean || isPipMode) {
       const t = window.setTimeout(() => {
         if (enableClean) sendEmbedCommand("setCleanUI", 1);
         if (isPipMode) sendEmbedCommand("setPipFit", 1);
-      }, 650);
+        sendEmbedCommand("queryCapabilities");
+      }, 700);
       return () => window.clearTimeout(t);
     }
-  }, [isEmbedSource, cleanEmbedHud, isPipMode, embedStreamStarted, sendEmbedCommand]);
+  }, [isEmbedSource, cleanEmbedHud, isPipMode, embedStreamStarted, videoFit, sendEmbedCommand]);
 
   // Listen for VidFast / VidSrc / VidLink / VidCore postMessage events
   useEffect(() => {
@@ -1060,6 +1129,51 @@ export function VideoPlayerModal() {
     const onMessage = (event: MessageEvent) => {
       const payload = event.data;
       if (!payload) return;
+
+      // 0a. Source capabilities reported by bridge inside embed iframes
+      if (payload.type === "FREEFLIX_CAPABILITIES") {
+        const qList: QualityOption[] = Array.isArray(payload.qualities)
+          ? payload.qualities.map((q: { index: number; label: string; height?: number }) => ({
+              index: Number(q.index),
+              label: String(q.label || "Auto"),
+              height: Number(q.height || 0),
+            }))
+          : [];
+        const sList: TrackOption[] = Array.isArray(payload.subtitles)
+          ? payload.subtitles.map((s: { index: number; label: string; lang?: string }) => ({
+              index: Number(s.index),
+              label: String(s.label || "Subtitles"),
+              lang: String(s.lang || ""),
+            }))
+          : [];
+        const aList: TrackOption[] = Array.isArray(payload.audioTracks)
+          ? payload.audioTracks.map((a: { index: number; label: string; lang?: string }) => ({
+              index: Number(a.index),
+              label: String(a.label || "Audio"),
+              lang: String(a.lang || ""),
+            }))
+          : [];
+
+        const curQ = typeof payload.currentQuality === "number" ? payload.currentQuality : -1;
+        const curS = typeof payload.currentSubtitle === "number" ? payload.currentSubtitle : -1;
+        const curA = typeof payload.currentAudio === "number" ? payload.currentAudio : 0;
+
+        setHostCapabilities({
+          providerHint: String(payload.providerHint || "native"),
+          qualities: qList,
+          currentQuality: curQ,
+          subtitles: sList,
+          currentSubtitle: curS,
+          audioTracks: aList,
+          currentAudio: curA,
+          hasHostSettings: Boolean(payload.hasHostSettings),
+          hasHostCaptions: Boolean(payload.hasHostCaptions),
+        });
+        setSelectedQuality(curQ);
+        setSelectedSubtitle(curS);
+        setSelectedAudio(curA);
+        return;
+      }
 
       // 0. Universal WebView2 cross-frame <video> bridge events
       if (payload.type === "FREEFLIX_VIDEO_EVENT") {
@@ -1309,7 +1423,11 @@ export function VideoPlayerModal() {
       saveSettings({ default_subtitle_lang: langCode }).catch(() => {});
 
       if (isEmbedSource) {
-        seekTimestampRef.current = embedProgressRef.current.position;
+        seekTimestampRef.current = Math.max(
+          seekTimestampRef.current,
+          embedProgressRef.current.position,
+          currentTime
+        );
         setEmbedReloadKey((k) => k + 1);
       } else if (hlsRef.current) {
         if (langCode === "off") {
@@ -1488,12 +1606,21 @@ export function VideoPlayerModal() {
       } else if (key.toLowerCase() === "m") {
         prevent?.();
         toggleMute();
-      } else if (!isEmbedSource && key.toLowerCase() === "c") {
+      } else if (key.toLowerCase() === "c") {
         prevent?.();
-        if (subtitleTracks.length > 0) {
-          const nextSub = selectedSubtitle === -1 ? 0 : -1;
+        if (activeSubtitles.length > 0) {
+          const nextSub = selectedSubtitle === -1 ? activeSubtitles[0].index : -1;
           setSelectedSubtitle(nextSub);
-          if (hlsRef.current) hlsRef.current.subtitleTrack = nextSub;
+          if (isEmbedSource) {
+            sendEmbedCommand("setSubtitle", nextSub);
+          } else if (hlsRef.current) {
+            hlsRef.current.subtitleTrack = nextSub;
+          } else if (videoRef.current) {
+            const textTracks = videoRef.current.textTracks;
+            for (let i = 0; i < textTracks.length; i++) {
+              textTracks[i].mode = i === nextSub ? "showing" : "disabled";
+            }
+          }
         }
       } else if (key === "Escape") {
         prevent?.();
@@ -1780,7 +1907,7 @@ export function VideoPlayerModal() {
             </button>
           )}
 
-          {isEmbedSource && embedStreamStarted && (
+          {isEmbedSource && (
             <button
               onClick={() => setCleanEmbedHud((v) => !v)}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
@@ -1790,7 +1917,7 @@ export function VideoPlayerModal() {
               }`}
               title={
                 cleanEmbedHud
-                  ? "Switch to Host UI (show PrimeWire / server menus)"
+                  ? `Switch to ${activeSource?.providerName || "Source"} Native UI (servers / quality / captions)`
                   : "Back to Clean Netflix HUD"
               }
             >
@@ -1969,7 +2096,9 @@ export function VideoPlayerModal() {
             }
           }}
           crossOrigin="anonymous"
-          className="w-full h-full bg-black object-contain"
+          className={`w-full h-full bg-black ${
+            videoFit === "cover" ? "object-cover" : "object-contain"
+          }`}
         >
           {activeSource?.subtitles.map((sub, i) => (
             <track
@@ -2753,191 +2882,340 @@ export function VideoPlayerModal() {
                 )}
               </div>
 
-              {/* Subtitles & Audio */}
-              {!isEmbedSource && (
-              <div className="relative">
-                <button
-                  onClick={() =>
-                    setOpenMenu((m) => (m === "subtitles" ? null : "subtitles"))
-                  }
-                  className={`h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
-                    selectedSubtitle >= 0 ? "text-white" : "text-zinc-300"
-                  }`}
-                  title="Subtitles & Audio (C)"
-                >
-                  <Captions className="w-4 h-4" />
-                  Subs / Audio
-                </button>
-                {openMenu === "subtitles" && (
-                  <div className="absolute bottom-11 right-0 w-72 rounded-xl bg-[#14141A]/95 border border-white/10 p-3 shadow-2xl space-y-3">
-                    <div>
-                      <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">
-                        Subtitles
-                      </p>
-                      <div className="max-h-32 overflow-y-auto space-y-1">
-                        <button
-                          onClick={() => {
-                            setSelectedSubtitle(-1);
-                            if (hlsRef.current) hlsRef.current.subtitleTrack = -1;
-                          }}
-                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                            selectedSubtitle === -1
-                              ? "bg-[#E50914] text-white font-semibold"
-                              : "text-zinc-300 hover:bg-white/10"
-                          }`}
-                        >
-                          Off
-                        </button>
-                        {subtitleTracks.map((t) => (
-                          <button
-                            key={t.index}
-                            onClick={() => {
-                              setSelectedSubtitle(t.index);
-                              if (hlsRef.current) {
-                                hlsRef.current.subtitleTrack = t.index;
-                              } else if (videoRef.current) {
-                                const textTracks = videoRef.current.textTracks;
-                                for (let i = 0; i < textTracks.length; i++) {
-                                  textTracks[i].mode =
-                                    i === t.index ? "showing" : "disabled";
-                                }
-                              }
-                            }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                              selectedSubtitle === t.index
-                                ? "bg-[#E50914] text-white font-semibold"
-                                : "text-zinc-300 hover:bg-white/10"
-                            }`}
-                          >
-                            {t.label} ({t.lang})
-                          </button>
-                        ))}
+              {/* Adaptive Subtitles / Captions & Audio Menu */}
+              {(activeSubtitles.length > 0 ||
+                activeAudioTracks.length > 0 ||
+                supportsLanguageParam ||
+                isEmbedSource) && (
+                <div className="relative">
+                  <button
+                    onClick={() =>
+                      setOpenMenu((m) => (m === "subtitles" ? null : "subtitles"))
+                    }
+                    className={`h-9 px-2 sm:px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                      selectedSubtitle >= 0 ? "text-white" : "text-zinc-300"
+                    }`}
+                    title="Captions & Audio"
+                  >
+                    <Captions className="w-4 h-4" />
+                    <span className="hidden sm:inline">
+                      {activeAudioTracks.length > 0 ? "Subs / Audio" : "Captions"}
+                    </span>
+                  </button>
+                  {openMenu === "subtitles" && (
+                    <div className="absolute bottom-11 right-0 w-72 max-w-[calc(100vw-2rem)] rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-3 shadow-2xl space-y-3 z-40">
+                      <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          {activeSource?.providerName || "Source"} Captions
+                        </span>
+                        {isEmbedSource && (
+                          <span className="text-[10px] font-mono text-zinc-500 uppercase">
+                            {hostCapabilities.providerHint}
+                          </span>
+                        )}
                       </div>
-                    </div>
 
-                    {audioTracks.length > 0 && (
-                      <div>
-                        <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">
-                          Audio Track
-                        </p>
-                        <div className="max-h-24 overflow-y-auto space-y-1">
-                          {audioTracks.map((t) => (
+                      {activeSubtitles.length > 0 && (
+                        <div>
+                          <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">
+                            Subtitle Tracks
+                          </p>
+                          <div className="max-h-36 overflow-y-auto space-y-1">
                             <button
-                              key={t.index}
                               onClick={() => {
-                                setSelectedAudio(t.index);
-                                if (hlsRef.current) {
-                                  hlsRef.current.audioTrack = t.index;
+                                setSelectedSubtitle(-1);
+                                if (isEmbedSource) {
+                                  sendEmbedCommand("setSubtitle", -1);
+                                } else if (hlsRef.current) {
+                                  hlsRef.current.subtitleTrack = -1;
+                                } else if (videoRef.current) {
+                                  const textTracks = videoRef.current.textTracks;
+                                  for (let i = 0; i < textTracks.length; i++) {
+                                    textTracks[i].mode = "disabled";
+                                  }
                                 }
+                                setOpenMenu(null);
                               }}
                               className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                                selectedAudio === t.index
+                                selectedSubtitle === -1
                                   ? "bg-[#E50914] text-white font-semibold"
                                   : "text-zinc-300 hover:bg-white/10"
                               }`}
                             >
-                              {t.label}
+                              Off
                             </button>
-                          ))}
+                            {activeSubtitles.map((t) => (
+                              <button
+                                key={t.index}
+                                onClick={() => {
+                                  setSelectedSubtitle(t.index);
+                                  if (isEmbedSource) {
+                                    sendEmbedCommand("setSubtitle", t.index);
+                                  } else if (hlsRef.current) {
+                                    hlsRef.current.subtitleTrack = t.index;
+                                  } else if (videoRef.current) {
+                                    const textTracks = videoRef.current.textTracks;
+                                    for (let i = 0; i < textTracks.length; i++) {
+                                      textTracks[i].mode =
+                                        i === t.index ? "showing" : "disabled";
+                                    }
+                                  }
+                                  setOpenMenu(null);
+                                }}
+                                className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                                  selectedSubtitle === t.index
+                                    ? "bg-[#E50914] text-white font-semibold"
+                                    : "text-zinc-300 hover:bg-white/10"
+                                }`}
+                              >
+                                {t.label}
+                                {t.lang ? ` (${t.lang})` : ""}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {/* Subtitle size & delay */}
-                    <div className="pt-2 border-t border-white/10 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-zinc-400">Size</span>
-                        <div className="flex gap-1">
-                          {(["sm", "md", "lg"] as const).map((sz) => (
-                            <button
-                              key={sz}
-                              onClick={() => setSubtitleSize(sz)}
-                              className={`px-2 py-0.5 rounded text-[11px] uppercase cursor-pointer ${
-                                subtitleSize === sz
-                                  ? "bg-white text-black font-bold"
-                                  : "bg-white/10 text-zinc-300"
-                              }`}
-                            >
-                              {sz}
-                            </button>
-                          ))}
+                      {activeAudioTracks.length > 0 && (
+                        <div>
+                          <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">
+                            Audio Track
+                          </p>
+                          <div className="max-h-28 overflow-y-auto space-y-1">
+                            {activeAudioTracks.map((t) => (
+                              <button
+                                key={t.index}
+                                onClick={() => {
+                                  setSelectedAudio(t.index);
+                                  if (isEmbedSource) {
+                                    sendEmbedCommand("setAudio", t.index);
+                                  } else if (hlsRef.current) {
+                                    hlsRef.current.audioTrack = t.index;
+                                  }
+                                  setOpenMenu(null);
+                                }}
+                                className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                                  selectedAudio === t.index
+                                    ? "bg-[#E50914] text-white font-semibold"
+                                    : "text-zinc-300 hover:bg-white/10"
+                                }`}
+                              >
+                                {t.label}
+                                {t.lang ? ` (${t.lang})` : ""}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-zinc-400">
-                          Delay ({subtitleDelay > 0 ? `+${subtitleDelay}` : subtitleDelay}s)
-                        </span>
-                        <div className="flex gap-1">
+                      )}
+
+                      {supportsLanguageParam && (
+                        <div>
+                          <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">
+                            Preferred Language ({activeSource?.providerName})
+                          </p>
+                          <div className="max-h-32 overflow-y-auto grid grid-cols-2 gap-1">
+                            {LANGUAGE_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.code}
+                                onClick={() => changeLanguage(opt.code)}
+                                className={`text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between cursor-pointer ${
+                                  embedLang === opt.code
+                                    ? "bg-[#E50914] text-white font-semibold"
+                                    : "bg-white/5 text-zinc-300 hover:bg-white/12"
+                                }`}
+                              >
+                                <span className="truncate">{opt.label}</span>
+                                <span className="text-[10px] opacity-70 uppercase ml-1">
+                                  {opt.code}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {!isEmbedSource && (
+                        <div className="pt-2 border-t border-white/10 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-zinc-400">Size</span>
+                            <div className="flex gap-1">
+                              {(["sm", "md", "lg"] as const).map((sz) => (
+                                <button
+                                  key={sz}
+                                  onClick={() => setSubtitleSize(sz)}
+                                  className={`px-2 py-0.5 rounded text-[11px] uppercase cursor-pointer ${
+                                    subtitleSize === sz
+                                      ? "bg-white text-black font-bold"
+                                      : "bg-white/10 text-zinc-300"
+                                  }`}
+                                >
+                                  {sz}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-zinc-400">
+                              Delay ({subtitleDelay > 0 ? `+${subtitleDelay}` : subtitleDelay}s)
+                            </span>
+                            <div className="flex gap-1">
+                              <button
+                                onClick={() =>
+                                  setSubtitleDelay((d) => Number((d - 0.5).toFixed(1)))
+                                }
+                                className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                              >
+                                -0.5s
+                              </button>
+                              <button
+                                onClick={() =>
+                                  setSubtitleDelay((d) => Number((d + 0.5).toFixed(1)))
+                                }
+                                className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                              >
+                                +0.5s
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {isEmbedSource && activeSubtitles.length === 0 && (
+                        <div className="pt-1 space-y-2">
+                          <p className="text-[11px] text-zinc-400 leading-snug">
+                            {supportsLanguageParam
+                              ? "For per-track cues or custom styling, you can also open the source player controls."
+                              : `${activeSource?.providerName || "This source"} manages captions inside its native player bar.`}
+                          </p>
                           <button
-                            onClick={() => setSubtitleDelay((d) => Number((d - 0.5).toFixed(1)))}
-                            className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              setCleanEmbedHud(false);
+                            }}
+                            className="w-full py-1.5 px-3 rounded-lg bg-white/12 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
                           >
-                            -0.5s
-                          </button>
-                          <button
-                            onClick={() => setSubtitleDelay((d) => Number((d + 0.5).toFixed(1)))}
-                            className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
-                          >
-                            +0.5s
+                            Open {activeSource?.providerName || "Source"} CC Menu
                           </button>
                         </div>
-                      </div>
+                      )}
                     </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
               )}
 
-              {/* Quality selector */}
-              {qualities.length > 0 && (
+              {/* Adaptive Quality, Fit & Source Settings selector */}
+              {(activeQualities.length > 0 || isEmbedSource || !isEmbedSource) && (
                 <div className="relative">
                   <button
                     onClick={() =>
                       setOpenMenu((m) => (m === "quality" ? null : "quality"))
                     }
-                    className="h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold text-zinc-200 cursor-pointer"
-                    title="Video Quality"
+                    className="h-9 px-2 sm:px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold text-zinc-200 cursor-pointer"
+                    title="Quality & Video Settings"
                   >
                     <Settings2 className="w-4 h-4" />
-                    {selectedQuality === -1
-                      ? "Auto"
-                      : qualities.find((q) => q.index === selectedQuality)?.label || "Auto"}
+                    <span className="hidden sm:inline">
+                      {activeQualities.length > 0
+                        ? selectedQuality === -1
+                          ? "Auto"
+                          : activeQualities.find((q) => q.index === selectedQuality)?.label ||
+                            "Auto"
+                        : activeSource?.quality || "Quality"}
+                    </span>
                   </button>
                   {openMenu === "quality" && (
-                    <div className="absolute bottom-11 right-0 w-36 rounded-xl bg-[#14141A]/95 border border-white/10 p-1.5 shadow-2xl">
-                      <button
-                        onClick={() => {
-                          setSelectedQuality(-1);
-                          if (hlsRef.current) hlsRef.current.currentLevel = -1;
-                          setOpenMenu(null);
-                        }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                          selectedQuality === -1
-                            ? "bg-[#E50914] text-white font-semibold"
-                            : "text-zinc-300 hover:bg-white/10"
-                        }`}
-                      >
-                        Auto (ABR)
-                      </button>
-                      {qualities.map((q) => (
-                        <button
-                          key={q.index}
-                          onClick={() => {
-                            setSelectedQuality(q.index);
-                            if (hlsRef.current) {
-                              hlsRef.current.currentLevel = q.index;
-                            }
-                            setOpenMenu(null);
-                          }}
-                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                            selectedQuality === q.index
-                              ? "bg-[#E50914] text-white font-semibold"
-                              : "text-zinc-300 hover:bg-white/10"
-                          }`}
-                        >
-                          {q.label}
-                        </button>
-                      ))}
+                    <div className="absolute bottom-11 right-0 w-56 max-w-[calc(100vw-2rem)] rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-2 shadow-2xl space-y-2 z-40">
+                      {activeQualities.length > 0 ? (
+                        <div>
+                          <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            Video Quality
+                          </p>
+                          <div className="max-h-40 overflow-y-auto space-y-1">
+                            <button
+                              onClick={() => {
+                                setSelectedQuality(-1);
+                                if (isEmbedSource) {
+                                  sendEmbedCommand("setQuality", -1);
+                                } else if (hlsRef.current) {
+                                  hlsRef.current.currentLevel = -1;
+                                }
+                                setOpenMenu(null);
+                              }}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                                selectedQuality === -1
+                                  ? "bg-[#E50914] text-white font-semibold"
+                                  : "text-zinc-300 hover:bg-white/10"
+                              }`}
+                            >
+                              Auto (Best)
+                            </button>
+                            {activeQualities.map((q) => (
+                              <button
+                                key={q.index}
+                                onClick={() => {
+                                  setSelectedQuality(q.index);
+                                  if (isEmbedSource) {
+                                    sendEmbedCommand("setQuality", q.index);
+                                  } else if (hlsRef.current) {
+                                    hlsRef.current.currentLevel = q.index;
+                                  }
+                                  setOpenMenu(null);
+                                }}
+                                className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                                  selectedQuality === q.index
+                                    ? "bg-[#E50914] text-white font-semibold"
+                                    : "text-zinc-300 hover:bg-white/10"
+                                }`}
+                              >
+                                {q.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : isEmbedSource ? (
+                        <div className="px-2 py-1.5 space-y-2">
+                          <p className="text-[11px] text-zinc-400 leading-snug">
+                            {activeSource?.providerName || "This source"} exposes quality/server controls inside its native player menu.
+                          </p>
+                          <button
+                            onClick={() => {
+                              setOpenMenu(null);
+                              setCleanEmbedHud(false);
+                            }}
+                            className="w-full py-1.5 px-2.5 rounded-lg bg-[#E50914] hover:bg-red-500 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Open {activeSource?.providerName || "Source"} Settings
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="px-2 py-1 text-[11px] text-zinc-400">
+                          Single-stream source ({activeSource?.quality || "Auto"})
+                        </p>
+                      )}
+
+                      <div className="pt-1.5 border-t border-white/10">
+                        <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          Screen Fit
+                        </p>
+                        <div className="grid grid-cols-2 gap-1 px-1">
+                          {(["contain", "cover"] as const).map((fitMode) => (
+                            <button
+                              key={fitMode}
+                              onClick={() => {
+                                setVideoFit(fitMode);
+                                setOpenMenu(null);
+                              }}
+                              className={`py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                                videoFit === fitMode
+                                  ? "bg-white text-black"
+                                  : "bg-white/8 text-zinc-300 hover:bg-white/15"
+                              }`}
+                            >
+                              {fitMode === "contain" ? "Fit" : "Zoom Fill"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
