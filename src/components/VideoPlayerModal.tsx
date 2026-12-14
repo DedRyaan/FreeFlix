@@ -467,9 +467,8 @@ export function VideoPlayerModal() {
       }
       const resolvedUrl = u.toString();
       if (useIspTunnel && activeSource.tunnelUrl) {
-        const tunnelBase = new URL(activeSource.tunnelUrl);
-        tunnelBase.searchParams.set("url", resolvedUrl);
-        return tunnelBase.toString();
+        const tunnelOrigin = new URL(activeSource.tunnelUrl).origin;
+        return `${tunnelOrigin}/t/${u.protocol.replace(":", "")}/${u.host}${u.pathname}${u.search}`;
       }
       return resolvedUrl;
     } catch {

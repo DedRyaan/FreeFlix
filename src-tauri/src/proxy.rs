@@ -4,11 +4,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::body::Body;
-use axum::extract::{Query, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::body::{to_bytes, Body};
+use axum::extract::{OriginalUri, Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{any, get};
 use axum::Router;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -210,9 +210,7 @@ impl ProxyState {
     }
 
     pub fn build_tunnel_url(&self, target_url: &str) -> String {
-        let mut url = Url::parse(&format!("http://127.0.0.1:{}/tunnel", self.port)).unwrap();
-        url.query_pairs_mut().append_pair("url", target_url);
-        url.to_string()
+        build_tunnel_url_for_port(self.port, target_url)
     }
 
     pub fn stats(&self) -> (usize, usize, usize) {
@@ -238,6 +236,27 @@ pub fn decode_headers(encoded: Option<&str>) -> HashMap<String, String> {
         return HashMap::new();
     };
     serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+pub fn build_tunnel_url_for_port(port: u16, target_url: &str) -> String {
+    if let Ok(parsed) = Url::parse(target_url.trim()) {
+        if let Some(host) = parsed.host_str() {
+            let host_with_port = match parsed.port() {
+                Some(p) => format!("{host}:{p}"),
+                None => host.to_string(),
+            };
+            let scheme = parsed.scheme();
+            let path = parsed.path();
+            let query = parsed
+                .query()
+                .map(|q| format!("?{q}"))
+                .unwrap_or_default();
+            return format!("http://127.0.0.1:{port}/t/{scheme}/{host_with_port}{path}{query}");
+        }
+    }
+    let mut url = Url::parse(&format!("http://127.0.0.1:{port}/tunnel")).unwrap();
+    url.query_pairs_mut().append_pair("url", target_url);
+    url.to_string()
 }
 
 pub fn build_proxy_url_for_port(
@@ -267,7 +286,10 @@ pub async fn start_proxy_server(
     let app = Router::new()
         .route("/health", get(health_handler))
         .route("/proxy", get(proxy_handler))
-        .route("/tunnel", get(tunnel_handler))
+        .route("/tunnel", get(tunnel_redirect_handler))
+        .route("/t/{scheme}/{host}", any(tunnel_root_handler))
+        .route("/t/{scheme}/{host}/{*rest}", any(tunnel_path_handler))
+        .fallback(any(tunnel_referer_fallback))
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
 
@@ -449,7 +471,7 @@ async fn proxy_handler(
     build_bytes_response(StatusCode::OK, bytes, &content_type, false)
 }
 
-async fn tunnel_handler(
+async fn tunnel_redirect_handler(
     State(state): State<ProxyState>,
     Query(query): Query<ProxyQuery>,
 ) -> Response {
@@ -457,14 +479,226 @@ async fn tunnel_handler(
     if is_blocked_url(&target_url) {
         return (StatusCode::FORBIDDEN, "Blocked by FreeFlix AdFilter").into_response();
     }
+    let rewritten = build_tunnel_url_for_port(state.port, &target_url);
+    Redirect::temporary(&rewritten).into_response()
+}
 
-    let resp = match state
+async fn tunnel_root_handler(
+    State(state): State<ProxyState>,
+    Path((scheme, host)): Path<(String, String)>,
+    OriginalUri(uri): OriginalUri,
+    method: Method,
+    req_headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let body_bytes = to_bytes(body, 2 * 1024 * 1024).await.unwrap_or_default();
+    forward_tunneled_request(
+        state,
+        scheme,
+        host,
+        "/".to_string(),
+        uri.query().map(str::to_string),
+        method,
+        req_headers,
+        body_bytes,
+    )
+    .await
+}
+
+async fn tunnel_path_handler(
+    State(state): State<ProxyState>,
+    Path((scheme, host, rest)): Path<(String, String, String)>,
+    OriginalUri(uri): OriginalUri,
+    method: Method,
+    req_headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let body_bytes = to_bytes(body, 2 * 1024 * 1024).await.unwrap_or_default();
+    let path_with_slash = if rest.starts_with('/') {
+        rest
+    } else {
+        format!("/{rest}")
+    };
+    forward_tunneled_request(
+        state,
+        scheme,
+        host,
+        path_with_slash,
+        uri.query().map(str::to_string),
+        method,
+        req_headers,
+        body_bytes,
+    )
+    .await
+}
+
+async fn tunnel_referer_fallback(
+    State(state): State<ProxyState>,
+    OriginalUri(uri): OriginalUri,
+    method: Method,
+    req_headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let referer = req_headers
+        .get(header::REFERER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+
+    if let Some((scheme, host)) = extract_tunnel_origin_from_referer(referer) {
+        let body_bytes = to_bytes(body, 2 * 1024 * 1024).await.unwrap_or_default();
+        return forward_tunneled_request(
+            state,
+            scheme,
+            host,
+            uri.path().to_string(),
+            uri.query().map(str::to_string),
+            method,
+            req_headers,
+            body_bytes,
+        )
+        .await;
+    }
+
+    (StatusCode::NOT_FOUND, "Not Found").into_response()
+}
+
+fn extract_tunnel_origin_from_referer(referer: &str) -> Option<(String, String)> {
+    let parsed = Url::parse(referer).ok()?;
+    let path = parsed.path();
+    let rest = path.strip_prefix("/t/")?;
+    let mut parts = rest.splitn(3, '/');
+    let scheme = parts.next()?.to_string();
+    let host = parts.next()?.to_string();
+    if (scheme == "http" || scheme == "https") && !host.is_empty() {
+        Some((scheme, host))
+    } else {
+        None
+    }
+}
+
+fn inject_tunnel_html_rewrites(
+    mut html: String,
+    port: u16,
+    scheme: &str,
+    host: &str,
+) -> String {
+    let tunnel_origin = format!("http://127.0.0.1:{port}/t/{scheme}/{host}");
+    let shim = format!(
+        r#"<base href="{tunnel_origin}/"><script>(function(){{
+  var O={tunnel_origin_json};
+  var P='http://127.0.0.1:{port}/t/';
+  function rw(u){{
+    if(typeof u!=='string')return u;
+    var s=u.trim();
+    if(!s||s.startsWith('data:')||s.startsWith('blob:')||s.startsWith('javascript:')||s.startsWith('#'))return u;
+    if(s.startsWith('http://127.0.0.1:')||s.startsWith('http://localhost:'))return u;
+    if(/cloudflare\.com|challenges\.cloudflare|hcaptcha\.com|recaptcha\.net/i.test(s))return u;
+    if(s.startsWith('//'))return P+'https/'+s.slice(2);
+    if(s.startsWith('/'))return O+s;
+    if(s.startsWith('http://')||s.startsWith('https://')){{
+      try{{var p=new URL(s);return P+p.protocol.replace(':','')+'/'+p.host+p.pathname+p.search+p.hash;}}catch(e){{return u;}}
+    }}
+    return u;
+  }}
+  var origFetch=window.fetch;
+  if(origFetch){{
+    window.fetch=function(input,init){{
+      try{{
+        if(typeof input==='string')input=rw(input);
+        else if(input&&typeof Request!=='undefined'&&input instanceof Request)input=new Request(rw(input.url),input);
+      }}catch(e){{}}
+      return origFetch.call(this,input,init);
+    }};
+  }}
+  var origOpen=XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open=function(m,u){{
+    var args=Array.prototype.slice.call(arguments);
+    if(typeof u==='string')args[1]=rw(u);
+    return origOpen.apply(this,args);
+  }};
+  function hookSrc(Proto){{
+    if(!Proto)return;
+    var desc=Object.getOwnPropertyDescriptor(Proto,'src');
+    if(desc&&desc.set&&desc.configurable){{
+      Object.defineProperty(Proto,'src',{{
+        configurable:true,
+        enumerable:desc.enumerable,
+        get:desc.get,
+        set:function(v){{return desc.set.call(this,rw(v));}}
+      }});
+    }}
+  }}
+  hookSrc(window.HTMLIFrameElement&&HTMLIFrameElement.prototype);
+  hookSrc(window.HTMLScriptElement&&HTMLScriptElement.prototype);
+}})();</script>"#,
+        tunnel_origin = tunnel_origin,
+        tunnel_origin_json = serde_json::to_string(&tunnel_origin).unwrap_or_else(|_| "\"\"".into()),
+        port = port
+    );
+
+    // Rewrite root-relative HTML src="/..." and href="/..." (excluding protocol-relative "//")
+    let root_attr_re = Regex::new(r#"(?i)\b(src|href|action)=(["'])/([^/])"#).unwrap();
+    let replacement = format!("${{1}}=${{2}}{tunnel_origin}/${{3}}");
+    html = root_attr_re.replace_all(&html, replacement.as_str()).into_owned();
+
+    if let Some(pos) = html.to_ascii_lowercase().find("<head>") {
+        let insert_at = pos + 6;
+        html.insert_str(insert_at, &shim);
+    } else {
+        html = format!("{shim}{html}");
+    }
+    html
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn forward_tunneled_request(
+    state: ProxyState,
+    scheme: String,
+    host: String,
+    path_with_slash: String,
+    query: Option<String>,
+    method: Method,
+    req_headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Response {
+    if scheme != "http" && scheme != "https" {
+        return (StatusCode::BAD_REQUEST, "Unsupported tunnel scheme").into_response();
+    }
+    if host.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Missing tunnel host").into_response();
+    }
+
+    let mut target_url = format!("{scheme}://{host}{path_with_slash}");
+    if let Some(q) = query.filter(|q| !q.is_empty()) {
+        target_url.push('?');
+        target_url.push_str(&q);
+    }
+
+    if is_blocked_url(&target_url) {
+        return (StatusCode::FORBIDDEN, "Blocked by FreeFlix AdFilter").into_response();
+    }
+
+    let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .unwrap_or(reqwest::Method::GET);
+
+    let mut upstream_req = state
         .http
-        .get(&target_url)
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-    {
+        .request(req_method, &target_url)
+        .header(header::ORIGIN, format!("{scheme}://{host}"))
+        .header(header::REFERER, format!("{scheme}://{host}/"))
+        .timeout(Duration::from_secs(15));
+
+    if let Some(ct) = req_headers.get(header::CONTENT_TYPE) {
+        upstream_req = upstream_req.header(header::CONTENT_TYPE, ct);
+    }
+    if let Some(rng) = req_headers.get(header::RANGE) {
+        upstream_req = upstream_req.header(header::RANGE, rng);
+    }
+    if !body_bytes.is_empty() {
+        upstream_req = upstream_req.body(body_bytes);
+    }
+
+    let resp = match upstream_req.send().await {
         Ok(r) => r,
         Err(err) => {
             return (StatusCode::BAD_GATEWAY, format!("Tunnel error: {err}")).into_response()
@@ -477,27 +711,24 @@ async fn tunnel_handler(
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("text/html; charset=utf-8")
+        .unwrap_or("application/octet-stream")
         .to_string();
 
     if content_type.to_ascii_lowercase().contains("text/html") {
-        let mut html = resp.text().await.unwrap_or_default();
-        let base_href = format!(
-            "{}://{}/",
-            final_url.scheme(),
-            final_url.host_str().unwrap_or_default()
-        );
-        let base_tag = format!("<base href=\"{base_href}\">");
-        if let Some(pos) = html.to_ascii_lowercase().find("<head>") {
-            let insert_at = pos + 6;
-            html.insert_str(insert_at, &base_tag);
-        } else {
-            html = format!("{base_tag}{html}");
-        }
+        let html = resp.text().await.unwrap_or_default();
+        let final_scheme = final_url.scheme();
+        let final_host = final_url
+            .host_str()
+            .map(|h| match final_url.port() {
+                Some(p) => format!("{h}:{p}"),
+                None => h.to_string(),
+            })
+            .unwrap_or(host);
+        let rewritten = inject_tunnel_html_rewrites(html, state.port, final_scheme, &final_host);
         return Response::builder()
             .status(status)
             .header(header::CONTENT_TYPE, &content_type)
-            .body(Body::from(html))
+            .body(Body::from(rewritten))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
@@ -796,5 +1027,57 @@ seg002.ts
             Some("HIT")
         );
         assert_eq!(seg1_resp.text().await.unwrap(), "SEG1_BYTES");
+    }
+
+    #[tokio::test]
+    async fn tunnel_preserves_query_params_and_proxies_root_relative_calls() {
+        let upstream = Router::new()
+            .route(
+                "/embed/tv",
+                get(|Query(q): Query<HashMap<String, String>>| async move {
+                    let tmdb = q.get("tmdb").cloned().unwrap_or_default();
+                    let season = q.get("season").cloned().unwrap_or_default();
+                    let episode = q.get("episode").cloned().unwrap_or_default();
+                    (
+                        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                        format!(
+                            "<html><head></head><body><script src=\"/assets/app.js\"></script>tmdb={tmdb}&s={season}&e={episode}</body></html>"
+                        ),
+                    )
+                }),
+            )
+            .route("/assets/app.js", get(|| async { "console.log('ok');" }));
+
+        let up_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_port = up_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            axum::serve(up_listener, upstream).await.unwrap();
+        });
+
+        let http = Client::new();
+        let proxy = start_proxy_server(http.clone(), 16).await.unwrap();
+
+        let tunnel_url = build_tunnel_url_for_port(
+            proxy.port,
+            &format!("http://127.0.0.1:{up_port}/embed/tv?tmdb=1668&season=1&episode=8"),
+        );
+        assert!(tunnel_url.contains("?tmdb=1668&season=1&episode=8"));
+
+        let html = http.get(&tunnel_url).send().await.unwrap().text().await.unwrap();
+        assert!(html.contains("tmdb=1668&s=1&e=8"));
+        assert!(html.contains(&format!(
+            "http://127.0.0.1:{}/t/http/127.0.0.1:{up_port}/assets/app.js",
+            proxy.port
+        )));
+
+        // Also verify Referer-based fallback for root-relative fetches
+        let fallback_resp = http
+            .get(format!("http://127.0.0.1:{}/assets/app.js", proxy.port))
+            .header(header::REFERER, &tunnel_url)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(fallback_resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(fallback_resp.text().await.unwrap(), "console.log('ok');");
     }
 }
