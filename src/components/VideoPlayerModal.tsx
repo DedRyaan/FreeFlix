@@ -6,7 +6,6 @@ import {
   Check,
   FastForward,
   Gauge,
-  Globe,
   ListVideo,
   Loader2,
   Maximize,
@@ -20,8 +19,9 @@ import {
   RotateCw,
   Server,
   Settings2,
+  Shield,
+  ShieldCheck,
   SkipForward,
-  Smartphone,
   Sparkles,
   Undo2,
   Volume2,
@@ -164,7 +164,7 @@ export function VideoPlayerModal() {
   );
 
   const [openMenu, setOpenMenu] = useState<
-    "quality" | "subtitles" | "speed" | "servers" | "language" | "episodes" | null
+    "quality" | "subtitles" | "speed" | "servers" | "episodes" | null
   >(null);
   const [cleanEmbedHud, setCleanEmbedHud] = useState<boolean>(true);
   const [embedStreamStarted, setEmbedStreamStarted] = useState<boolean>(false);
@@ -1764,256 +1764,57 @@ export function VideoPlayerModal() {
               }`
         }
       >
-      {/* Top Bar: Auto-fading floating overlay once Netflix HUD is active; compact bar in Host UI */}
-      {!isPipMode && (
+      {/* Top Header: Clean, minimal auto-fading overlay (Title & Back only — controls live seamlessly in Bottom HUD) */}
+      {!isPipMode && (!isEmbedSource || cleanEmbedHud || !embedStreamStarted || controlsVisible || openMenu) && (
       <div
-        className={
-          useNetflixHud || (isPhoneLayout && embedStreamStarted)
-            ? `absolute top-0 inset-x-0 z-20 p-2.5 sm:p-5 bg-gradient-to-b from-black/85 via-black/35 to-transparent transition-opacity duration-300 flex items-center justify-between gap-2 sm:gap-4 pointer-events-none ${
-                controlsVisible || !playing || openMenu ? "opacity-100" : "opacity-0"
-              }`
-            : "absolute top-0 inset-x-0 h-11 z-30 px-2.5 sm:px-4 bg-[#0D0D13]/95 border-b border-white/10 flex items-center justify-between gap-2 sm:gap-3"
-        }
+        className={`absolute top-0 inset-x-0 z-20 p-2.5 sm:p-5 bg-gradient-to-b from-black/85 via-black/35 to-transparent transition-opacity duration-300 flex items-center justify-between gap-2 sm:gap-4 pointer-events-none ${
+          controlsVisible || !playing || openMenu || (isEmbedSource && !embedStreamStarted)
+            ? "opacity-100"
+            : "opacity-0"
+        }`}
       >
         <div className="flex items-center gap-3 min-w-0 pointer-events-auto">
           <button
             onClick={handleExit}
-            className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer"
+            className="p-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white transition-colors cursor-pointer shrink-0"
             title={isTouchUi ? "Exit Player" : "Exit Player (Esc)"}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-bold text-white truncate">
+            <h2 className="text-sm sm:text-base font-bold text-white truncate drop-shadow">
               {playerSession.title}
             </h2>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-400 truncate">
+            <div className="flex items-center gap-2 text-[11px] text-zinc-300 truncate drop-shadow">
               {playerSession.mediaType === "tv" && (
                 <span>
                   S{playerSession.season} • E{playerSession.episode}
                   {playerSession.episodeTitle ? ` — ${playerSession.episodeTitle}` : ""}
                 </span>
               )}
+              {isEmbedSource && !embedStreamStarted && activeSource && (
+                <span className="text-zinc-400">
+                  • {activeSource.providerName}
+                  {useIspTunnel ? " (DoH)" : ""}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 justify-end pointer-events-auto shrink-0 max-w-[66%] sm:max-w-none overflow-x-auto no-scrollbar">
-          {/* Auto-Skip Intro Quick Toggle (TV) */}
-          {playerSession.mediaType === "tv" && (
+        {/* Minimal corner button only when Host UI is active during playback so host bottom bar stays clear */}
+        {isEmbedSource && !cleanEmbedHud && embedStreamStarted && (
+          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
             <button
-              onClick={() => {
-                const next = !autoSkipIntro;
-                setAutoSkipIntro(next);
-                saveSettings({ auto_skip_intro: next ? "true" : "false" }).catch(() => {});
-              }}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                autoSkipIntro
-                  ? "bg-red-600/30 border-red-500/45 text-red-100"
-                  : "bg-white/8 border-white/12 text-zinc-300 hover:bg-white/15"
-              }`}
-              title={`Auto Skip Intro (${introSourceLabel}: ${formatTime(introWindow.start)}–${formatTime(introWindow.end)})`}
-            >
-              <FastForward className="w-3 h-3" />
-              <span className="hidden sm:inline">
-                Auto Skip: {autoSkipIntro ? "ON" : "OFF"}
-              </span>
-            </button>
-          )}
-
-          {/* Language Selector (only before playback or on providers supporting query lang) */}
-          {(!useNetflixHud && (isVidFast || isVidSrc || isVidCore)) && (
-            <div className="relative">
-              <button
-                onClick={() =>
-                  setOpenMenu((m) => (m === "language" ? null : "language"))
-                }
-                className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/8 hover:bg-white/18 text-xs font-medium text-zinc-200 border border-white/12 cursor-pointer"
-                title="Preferred Subtitle / Audio Language"
-              >
-                <Globe className="w-3.5 h-3.5" />
-                <span className="uppercase">{embedLang}</span>
-              </button>
-              {openMenu === "language" && (
-                <div className="absolute right-0 mt-2 w-44 max-h-64 overflow-y-auto bg-[#14141A]/95 backdrop-blur-xl border border-white/12 rounded-xl p-1.5 shadow-2xl z-40">
-                  <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                    Preferred Language
-                  </p>
-                  {LANGUAGE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.code}
-                      onClick={() => changeLanguage(opt.code)}
-                      className={`w-full text-left px-3 py-1.5 rounded-lg text-xs flex items-center justify-between cursor-pointer ${
-                        embedLang === opt.code
-                          ? "bg-red-600 text-white font-semibold"
-                          : "text-zinc-300 hover:bg-white/10"
-                      }`}
-                    >
-                      <span>{opt.label}</span>
-                      <span className="opacity-70 uppercase">{opt.code}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Server / Provider Switcher Dropdown */}
-          {activeSource && (
-            <div className="relative">
-              <button
-                onClick={() =>
-                  setOpenMenu((m) => (m === "servers" ? null : "servers"))
-                }
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/8 hover:bg-white/18 text-xs font-medium text-zinc-200 border border-white/12 cursor-pointer"
-                title="Switch Stream Server"
-              >
-                <Server className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{activeSource.providerName}</span>
-              </button>
-              {openMenu === "servers" && (
-                <div className="absolute right-0 mt-2 w-68 bg-[#14141A]/95 backdrop-blur-xl border border-white/12 rounded-xl p-1.5 shadow-2xl z-40">
-                  <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                    Ranked Healthy Servers ({resolvedSources.length})
-                  </p>
-                  {resolvedSources.map((src, idx) => (
-                    <button
-                      key={`${src.providerName}-${idx}`}
-                      onClick={() => {
-                        if (isEmbedSource) {
-                          seekTimestampRef.current = embedProgressRef.current.position;
-                        } else if (videoRef.current) {
-                          seekTimestampRef.current = videoRef.current.currentTime;
-                        }
-                        setActiveSourceIndex(idx);
-                        setOpenMenu(null);
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer ${
-                        idx === activeSourceIndex
-                          ? "bg-red-600 text-white font-semibold"
-                          : "text-zinc-300 hover:bg-white/10"
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        <span>{src.providerName}</span>
-                        {idx === 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-bold uppercase">
-                            Best
-                          </span>
-                        )}
-                      </span>
-                      <span className="opacity-80 shrink-0 font-mono text-[11px]">
-                        {src.quality}
-                        {src.latencyMs > 0 ? ` • ${src.latencyMs}ms` : ""}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {isEmbedSource && activeSource?.tunnelUrl && (
-            <button
-              onClick={() => {
-                setUseIspTunnel((v) => !v);
-                setEmbedReloadKey((k) => k + 1);
-              }}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
-                useIspTunnel
-                  ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
-                  : "bg-white/10 border-white/15 text-zinc-200 hover:bg-white/20"
-              }`}
-              title="Route iframe through FreeFlix DoH 1.1.1.1 proxy to bypass ISP blocks"
-            >
-              <span className="sm:hidden">
-                {useIspTunnel ? "DoH: ON" : "ISP"}
-              </span>
-              <span className="hidden sm:inline">
-                {useIspTunnel ? "DoH Tunnel: ON" : "Bypass ISP"}
-              </span>
-            </button>
-          )}
-
-          {isEmbedSource && (
-            <button
-              onClick={() => setCleanEmbedHud((v) => !v)}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
-                cleanEmbedHud
-                  ? "bg-white/10 border-white/15 text-zinc-200 hover:bg-white/20"
-                  : "bg-amber-500/20 border-amber-400/40 text-amber-200"
-              }`}
-              title={
-                cleanEmbedHud
-                  ? `Switch to ${activeSource?.providerName || "Source"} Native UI (servers / quality / captions)`
-                  : "Back to Clean Netflix HUD"
-              }
+              onClick={() => setCleanEmbedHud(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold cursor-pointer"
+              title="Back to FreeFlix Player HUD"
             >
               <Monitor className="w-3.5 h-3.5" />
-              <span className="sm:hidden">
-                {cleanEmbedHud ? "Host" : "HUD"}
-              </span>
-              <span className="hidden sm:inline">
-                {cleanEmbedHud ? "Host UI" : "Netflix HUD"}
-              </span>
+              <span>FreeFlix HUD</span>
             </button>
-          )}
-
-          {isPhoneLayout && (
-            <button
-              onClick={toggleFullscreen}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer"
-              title={showPortraitCompanion ? "Switch to Landscape Fullscreen" : "Switch to Portrait Episode Info"}
-            >
-              {showPortraitCompanion ? (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span className="hidden xs:inline">Landscape</span>
-                </>
-              ) : (
-                <>
-                  <Smartphone className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Portrait Info</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {!useNetflixHud && (
-            <>
-              {canUsePip && (
-                <button
-                  onClick={togglePiP}
-                  className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer shrink-0"
-                  title={
-                    isTouchUi
-                      ? "Picture in Picture"
-                      : "Mini PiP & Send to Tray (Alt+Shift+Z)"
-                  }
-                >
-                  <PictureInPicture2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                onClick={toggleFullscreen}
-                className="p-2 rounded-full bg-white/8 hover:bg-white/18 border border-white/12 text-white transition-colors cursor-pointer shrink-0"
-                title={
-                  isTouchUi
-                    ? showPortraitCompanion
-                      ? "Landscape Fullscreen"
-                      : "Portrait Info"
-                    : "Fullscreen (F)"
-                }
-              >
-                {isFullscreen ? (
-                  <Minimize className="w-3.5 h-3.5" />
-                ) : (
-                  <Maximize className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </>
-          )}
-        </div>
+          </div>
+        )}
       </div>
       )}
 
@@ -2172,14 +1973,14 @@ export function VideoPlayerModal() {
         />
       )}
 
-      {/* Subtle restore-controls pill when phone Host UI hides the top bar */}
-      {!isPipMode && isPhoneLayout && !useNetflixHud && embedStreamStarted && !controlsVisible && playing && (
+      {/* Subtle restore-controls pill when Host UI is active during playback */}
+      {!isPipMode && isEmbedSource && !cleanEmbedHud && embedStreamStarted && !controlsVisible && playing && !openMenu && (
         <button
           onClick={bumpControls}
-          aria-label="Show player bar"
-          className="absolute top-2.5 right-2.5 z-30 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white/85"
+          aria-label="Show player controls"
+          className="absolute top-3 right-3 z-30 px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white/90 cursor-pointer"
         >
-          HUD
+          Controls
         </button>
       )}
 
@@ -2767,8 +2568,8 @@ export function VideoPlayerModal() {
         </>
       )}
 
-      {/* Custom Netflix Bottom HUD (active on Native HLS/MP4 AND Clean-HUD Embeds like PrimeWire) */}
-      {!isPipMode && (!isEmbedSource || (cleanEmbedHud && embedStreamStarted)) && (
+      {/* Unified Native FreeFlix Bottom Player HUD (seamless across loading, server selection, native playback & embeds) */}
+      {!isPipMode && (
         <div
           className={`absolute inset-x-0 bottom-0 z-20 px-3 sm:px-6 pb-3 sm:pb-5 pt-10 sm:pt-16 bg-gradient-to-t from-black/95 via-black/70 to-transparent transition-opacity duration-300 ${
             controlsVisible || !playing || openMenu
@@ -2932,7 +2733,7 @@ export function VideoPlayerModal() {
                     setDrawerSeason(playerSession.season || 1);
                     setOpenMenu((m) => (m === "episodes" ? null : "episodes"));
                   }}
-                  className={`h-9 px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                  className={`h-9 px-2 sm:px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
                     openMenu === "episodes" ? "text-red-400" : "text-zinc-200"
                   }`}
                   title="Seasons & Episodes"
@@ -2940,6 +2741,200 @@ export function VideoPlayerModal() {
                   <ListVideo className="w-4 h-4" />
                   <span className="hidden md:inline">Episodes</span>
                 </button>
+              )}
+
+              {/* Quick Bypass ISP (DoH Tunnel) pill on desktop / tablet */}
+              {isEmbedSource && activeSource?.tunnelUrl && (
+                <button
+                  onClick={() => {
+                    setUseIspTunnel((v) => !v);
+                    setEmbedReloadKey((k) => k + 1);
+                  }}
+                  className={`hidden md:flex h-9 px-2.5 rounded-lg items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    useIspTunnel
+                      ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
+                      : "text-zinc-300 hover:bg-white/10 hover:text-white"
+                  }`}
+                  title={
+                    useIspTunnel
+                      ? "DoH 1.1.1.1 ISP Tunnel active"
+                      : "Bypass ISP DNS blocks via 1.1.1.1 DoH tunnel"
+                  }
+                >
+                  {useIspTunnel ? (
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <Shield className="w-4 h-4" />
+                  )}
+                  <span className="hidden lg:inline">
+                    {useIspTunnel ? "DoH: ON" : "Bypass ISP"}
+                  </span>
+                </button>
+              )}
+
+              {/* Unified Server Selector & Stream Controls (matches Quality / Captions HUD style) */}
+              {activeSource && (
+                <div className="relative">
+                  <button
+                    onClick={() =>
+                      setOpenMenu((m) => (m === "servers" ? null : "servers"))
+                    }
+                    className={`h-9 px-2 sm:px-2.5 rounded-lg hover:bg-white/10 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                      openMenu === "servers" ? "text-white bg-white/10" : "text-zinc-200"
+                    }`}
+                    title="Switch Stream Server & Connection"
+                  >
+                    <Server
+                      className={`w-4 h-4 ${
+                        useIspTunnel ? "text-emerald-400" : "text-red-400"
+                      }`}
+                    />
+                    <span className="hidden sm:inline max-w-[90px] truncate">
+                      {activeSource.providerName}
+                    </span>
+                  </button>
+                  {openMenu === "servers" && (
+                    <div
+                      className={
+                        showPortraitCompanion
+                          ? "fixed inset-x-3 bottom-3 z-50 max-h-[60vh] overflow-y-auto rounded-2xl bg-[#14141A]/98 backdrop-blur-xl border border-white/15 p-3 shadow-2xl space-y-2.5"
+                          : "absolute bottom-11 right-0 w-72 max-w-[calc(100vw-2rem)] max-h-[65vh] overflow-y-auto rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-2.5 shadow-2xl space-y-2.5 z-40"
+                      }
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-1.5 px-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          Stream Servers ({resolvedSources.length})
+                        </span>
+                        {useIspTunnel && (
+                          <span className="text-[10px] font-semibold text-emerald-400">
+                            DoH 1.1.1.1 ON
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="max-h-44 overflow-y-auto space-y-1">
+                        {resolvedSources.map((src, idx) => (
+                          <button
+                            key={`${src.providerName}-${idx}`}
+                            onClick={() => {
+                              if (isEmbedSource) {
+                                seekTimestampRef.current = embedProgressRef.current.position;
+                              } else if (videoRef.current) {
+                                seekTimestampRef.current = videoRef.current.currentTime;
+                              }
+                              setActiveSourceIndex(idx);
+                              setOpenMenu(null);
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                              idx === activeSourceIndex
+                                ? "bg-[#E50914] text-white font-semibold"
+                                : "text-zinc-300 hover:bg-white/10"
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              <span>{src.providerName}</span>
+                              {idx === 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-bold uppercase">
+                                  Best
+                                </span>
+                              )}
+                            </span>
+                            <span className="opacity-80 shrink-0 font-mono text-[11px]">
+                              {src.quality}
+                              {src.latencyMs > 0 ? ` • ${src.latencyMs}ms` : ""}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {(isEmbedSource || playerSession.mediaType === "tv") && (
+                        <div className="pt-2 border-t border-white/10 space-y-2">
+                          {isEmbedSource && activeSource.tunnelUrl && (
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-[11px] font-semibold text-zinc-300">
+                                Bypass ISP (DoH 1.1.1.1)
+                              </span>
+                              <button
+                                onClick={() => {
+                                  setUseIspTunnel((v) => !v);
+                                  setEmbedReloadKey((k) => k + 1);
+                                  setOpenMenu(null);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                                  useIspTunnel
+                                    ? "bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
+                                    : "bg-white/10 text-zinc-300 hover:bg-white/18"
+                                }`}
+                              >
+                                {useIspTunnel ? "ON" : "OFF"}
+                              </button>
+                            </div>
+                          )}
+
+                          {isEmbedSource && (
+                            <div className="space-y-1 px-1">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                Player Overlay
+                              </p>
+                              <div className="grid grid-cols-2 gap-1">
+                                <button
+                                  onClick={() => {
+                                    setCleanEmbedHud(true);
+                                    setOpenMenu(null);
+                                  }}
+                                  className={`py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                                    cleanEmbedHud
+                                      ? "bg-white text-black"
+                                      : "bg-white/8 text-zinc-300 hover:bg-white/15"
+                                  }`}
+                                >
+                                  FreeFlix HUD
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    setCleanEmbedHud(false);
+                                    setOpenMenu(null);
+                                  }}
+                                  className={`py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                                    !cleanEmbedHud
+                                      ? "bg-white text-black"
+                                      : "bg-white/8 text-zinc-300 hover:bg-white/15"
+                                  }`}
+                                >
+                                  Host UI
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {playerSession.mediaType === "tv" && (
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-[11px] font-semibold text-zinc-300">
+                                Auto Skip Intro
+                              </span>
+                              <button
+                                onClick={() => {
+                                  const next = !autoSkipIntro;
+                                  setAutoSkipIntro(next);
+                                  saveSettings({
+                                    auto_skip_intro: next ? "true" : "false",
+                                  }).catch(() => {});
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                                  autoSkipIntro
+                                    ? "bg-[#E50914] text-white"
+                                    : "bg-white/10 text-zinc-300 hover:bg-white/18"
+                                }`}
+                              >
+                                {autoSkipIntro ? "ON" : "OFF"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
               {/* Speed */}
               <div className="relative">
