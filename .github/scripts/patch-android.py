@@ -97,9 +97,11 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -108,19 +110,37 @@ import kotlin.math.roundToInt
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {{
   private var attachedWebView: WebView? = null
+  private var isAdblockClientAttached: Boolean = false
+  private var isDocumentStartScriptInstalled: Boolean = false
+  private external fun nativeShouldBlockUrl(url: String, referer: String, requestType: String): Boolean
+  private external fun nativeGetProxyPort(): Int
+  private external fun nativeGetPlayerBridgeScript(): String
+  @Volatile private var ispBypassEnabled: Boolean = false
   private var isImmersivePlayer: Boolean = false
   private var isPlayerActive: Boolean = false
   private var isInPipMode: Boolean = false
@@ -332,6 +352,243 @@ class MainActivity : TauriActivity() {{
     wv.isHorizontalScrollBarEnabled = false
     wv.overScrollMode = View.OVER_SCROLL_NEVER
     wv.addJavascriptInterface(FreeFlixAndroidBridge(), "FreeFlixAndroid")
+    installAdblockClient(wv)
+    if (!isDocumentStartScriptInstalled && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {{
+      try {{
+        val script = nativeGetPlayerBridgeScript()
+        if (script.isNotBlank()) {{
+          WebViewCompat.addDocumentStartJavaScript(wv, script, setOf("*"))
+          isDocumentStartScriptInstalled = true
+        }}
+      }} catch (_: Throwable) {{}}
+    }}
+  }}
+
+  private fun inferRequestType(request: WebResourceRequest, url: String): String {{
+    if (request.isForMainFrame) return "document"
+    val lower = url.lowercase()
+    val path = lower.substringBefore('?')
+    if (path.endsWith(".js") || path.endsWith(".mjs")) return "script"
+    if (path.endsWith(".css")) return "stylesheet"
+    if (path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".webm")) return "media"
+    if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".svg")) return "image"
+    val accept = (request.requestHeaders?.get("Accept") ?: request.requestHeaders?.get("accept") ?: "").lowercase()
+    if (accept.contains("text/html")) return "subdocument"
+    if (accept.contains("javascript")) return "script"
+    if (accept.contains("text/css")) return "stylesheet"
+    return "other"
+  }}
+
+  private fun isCaptchaHost(host: String): Boolean {{
+    val h = host.lowercase()
+    return h == "cloudflare.com" ||
+      h.endsWith(".cloudflare.com") ||
+      h == "hcaptcha.com" ||
+      h.endsWith(".hcaptcha.com") ||
+      h == "recaptcha.net" ||
+      h.endsWith(".recaptcha.net")
+  }}
+
+  private fun proxyViaDohPass(
+    targetUrl: String,
+    request: WebResourceRequest,
+    requestOrigin: String,
+  ): WebResourceResponse? {{
+    val port = try {{
+      nativeGetProxyPort()
+    }} catch (_: Throwable) {{
+      0
+    }}
+    if (port <= 0) return null
+
+    return try {{
+      val encoded = URLEncoder.encode(targetUrl, "UTF-8")
+      val conn = URL("http://127.0.0.1:$port/doh-pass?url=$encoded").openConnection() as HttpURLConnection
+      conn.requestMethod = if (request.method.equals("HEAD", ignoreCase = true)) "HEAD" else "GET"
+      conn.connectTimeout = 10000
+      conn.readTimeout = 20000
+      conn.instanceFollowRedirects = false
+      conn.useCaches = false
+
+      request.requestHeaders?.forEach {{ (k, v) ->
+        val kl = k.lowercase()
+        if (
+          kl != "host" &&
+          kl != "connection" &&
+          kl != "content-length" &&
+          kl != "accept-encoding" &&
+          kl != "if-none-match" &&
+          kl != "if-modified-since"
+        ) {{
+          conn.setRequestProperty(k, v)
+        }}
+      }}
+      val cookie = try {{
+        CookieManager.getInstance().getCookie(targetUrl)
+      }} catch (_: Throwable) {{
+        null
+      }}
+      if (!cookie.isNullOrBlank()) {{
+        conn.setRequestProperty("Cookie", cookie)
+      }}
+
+      val rawCode = conn.responseCode
+      val stream = try {{
+        if (rawCode >= 400) conn.errorStream ?: ByteArrayInputStream(ByteArray(0))
+        else conn.inputStream
+      }} catch (_: Throwable) {{
+        ByteArrayInputStream(ByteArray(0))
+      }}
+
+      val cookieManager = try {{
+        CookieManager.getInstance()
+      }} catch (_: Throwable) {{
+        null
+      }}
+      val respHeaders = linkedMapOf<String, String>()
+      conn.headerFields?.forEach {{ (k, values) ->
+        if (k != null && !values.isNullOrEmpty()) {{
+          if (k.equals("set-cookie", ignoreCase = true)) {{
+            values.forEach {{ c ->
+              try {{
+                cookieManager?.setCookie(targetUrl, c)
+              }} catch (_: Throwable) {{}}
+            }}
+          }} else if (
+            !k.equals("transfer-encoding", ignoreCase = true) &&
+            !k.equals("connection", ignoreCase = true) &&
+            !k.equals("access-control-allow-origin", ignoreCase = true) &&
+            !k.equals("access-control-allow-credentials", ignoreCase = true)
+          ) {{
+            respHeaders[k] = values.joinToString(", ")
+          }}
+        }}
+      }}
+
+      if (requestOrigin.isNotEmpty()) {{
+        respHeaders["Access-Control-Allow-Origin"] = requestOrigin
+        respHeaders["Access-Control-Allow-Credentials"] = "true"
+      }} else {{
+        respHeaders["Access-Control-Allow-Origin"] = "*"
+      }}
+
+      val rawContentType = conn.contentType ?: "application/octet-stream"
+      val mimeType = rawContentType.substringBefore(';').trim().ifEmpty {{ "application/octet-stream" }}
+      var encoding: String? = null
+      for (part in rawContentType.split(';').drop(1)) {{
+        val trimmed = part.trim()
+        if (trimmed.startsWith("charset=", ignoreCase = true)) {{
+          encoding = trimmed.substring(8).trim().trim('"')
+          break
+        }}
+      }}
+      if (encoding == null) {{
+        val ml = mimeType.lowercase()
+        if (
+          ml.startsWith("text/") ||
+          ml.contains("javascript") ||
+          ml.contains("json") ||
+          ml.contains("xml") ||
+          ml.contains("mpegurl")
+        ) {{
+          encoding = "utf-8"
+        }}
+      }}
+
+      val safeStatus = if (rawCode == 204 || rawCode == 304 || rawCode < 200 || rawCode > 599) 200 else rawCode
+      val reason = conn.responseMessage?.takeIf {{ it.isNotBlank() }} ?: "OK"
+      WebResourceResponse(mimeType, encoding, safeStatus, reason, respHeaders, stream)
+    }} catch (_: Throwable) {{
+      null
+    }}
+  }}
+
+  private fun installAdblockClient(wv: WebView) {{
+    if (isAdblockClientAttached || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val origClient = wv.webViewClient
+    isAdblockClientAttached = true
+    wv.webViewClient = object : WebViewClient() {{
+      override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {{
+        val url = request?.url?.toString()
+        if (request != null && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {{
+          val host = request.url.host?.lowercase() ?: ""
+          if (host != "tauri.localhost" && host != "127.0.0.1" && host != "localhost") {{
+            val referer = request.requestHeaders?.get("Referer")
+              ?: request.requestHeaders?.get("referer")
+              ?: ""
+            val reqType = inferRequestType(request, url)
+            val blocked = try {{
+              nativeShouldBlockUrl(url, referer, reqType)
+            }} catch (_: Throwable) {{
+              false
+            }}
+            if (blocked) {{
+              return if (reqType == "script") {{
+                WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream("/* blocked */".toByteArray()))
+              }} else {{
+                WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+              }}
+            }}
+            if (
+              ispBypassEnabled &&
+              (request.method.equals("GET", ignoreCase = true) || request.method.equals("HEAD", ignoreCase = true)) &&
+              !isCaptchaHost(host)
+            ) {{
+              val reqOrigin = request.requestHeaders?.get("Origin")
+                ?: request.requestHeaders?.get("origin")
+                ?: ""
+              val proxied = proxyViaDohPass(url, request, reqOrigin)
+              if (proxied != null) return proxied
+            }}
+          }}
+        }}
+        return origClient?.shouldInterceptRequest(view, request)
+      }}
+
+      override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {{
+        val url = request?.url?.toString() ?: return false
+        if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("about:") && !url.startsWith("blob:") && !url.startsWith("data:")) {{
+          return true
+        }}
+        val host = request.url?.host?.lowercase() ?: ""
+        if (request.isForMainFrame && host.isNotEmpty() && host != "tauri.localhost" && host != "127.0.0.1" && host != "localhost") {{
+          return true
+        }}
+        val referer = request.requestHeaders?.get("Referer") ?: ""
+        val blocked = try {{
+          if (url.startsWith("http")) nativeShouldBlockUrl(url, referer, "subdocument") else false
+        }} catch (_: Throwable) {{
+          false
+        }}
+        if (blocked) return true
+        return origClient?.shouldOverrideUrlLoading(view, request) ?: false
+      }}
+
+      override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {{
+        origClient?.onPageStarted(view, url, favicon)
+      }}
+
+      override fun onPageFinished(view: WebView?, url: String?) {{
+        origClient?.onPageFinished(view, url)
+      }}
+
+      override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {{
+        origClient?.onReceivedError(view, request, error)
+      }}
+
+      override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {{
+        origClient?.onReceivedHttpError(view, request, errorResponse)
+      }}
+
+      @SuppressLint("WebViewClientOnReceivedSslError")
+      override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {{
+        if (origClient != null) {{
+          origClient.onReceivedSslError(view, handler, error)
+        }} else {{
+          handler?.cancel()
+        }}
+      }}
+    }}
   }}
 
   private fun findWebView(view: View?): WebView? {{
@@ -418,9 +675,15 @@ class MainActivity : TauriActivity() {{
       }} else {{
         isImmersivePlayer = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        ispBypassEnabled = false
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         applySystemBarVisibility(hide = false)
       }}
+    }}
+
+    @JavascriptInterface
+    fun setIspBypassEnabled(enabled: Boolean) {{
+      ispBypassEnabled = enabled
     }}
   }}
 
@@ -590,9 +853,15 @@ class MainActivity : TauriActivity() {{
           }} catch (_: Exception) {{}}
         }}
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        ispBypassEnabled = false
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         applySystemBarVisibility(hide = false)
       }}
+    }}
+
+    @JavascriptInterface
+    fun setIspBypassEnabled(enabled: Boolean) {{
+      ispBypassEnabled = enabled
     }}
 
     @JavascriptInterface

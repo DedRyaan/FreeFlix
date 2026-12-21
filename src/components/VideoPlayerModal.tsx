@@ -36,10 +36,12 @@ import {
   exitAndroidPlayerMode,
   getAndroidMediaVolume,
   getAndroidScreenBrightness,
+  hasNativeIspBypass,
   hasNativeMediaVolume,
   hasNativeScreenBrightness,
   isAndroidPlatform,
   isTouchPhoneViewport,
+  setAndroidIspBypassEnabled,
   setAndroidMediaVolume,
   setAndroidScreenBrightness,
   supportsMobilePip,
@@ -389,7 +391,9 @@ export function VideoPlayerModal() {
     setPlaybackFinished(false);
     setPlaybackRate(1);
     setEmbedReloadKey(0);
-    setUseIspTunnel(settings?.isp_tunnel_mode === "always");
+    const defaultTunnel = settings?.isp_tunnel_mode === "always";
+    setUseIspTunnel(defaultTunnel);
+    setAndroidIspBypassEnabled(defaultTunnel);
     setEmbedStreamStarted(false);
     setVideoFit("contain");
     setHostCapabilities({
@@ -405,7 +409,16 @@ export function VideoPlayerModal() {
     });
     videoAspectRef.current = undefined;
     setDrawerSeason(playerSession.season || 1);
-  }, [playerSession, settings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playerSession?.tmdbId, playerSession?.mediaType, playerSession?.season, playerSession?.episode]);
+
+  // Keep native Android WebView DoH pass-through synced with Bypass ISP state
+  useEffect(() => {
+    setAndroidIspBypassEnabled(Boolean(playerSession && isEmbedSource && useIspTunnel));
+    return () => {
+      setAndroidIspBypassEnabled(false);
+    };
+  }, [playerSession, isEmbedSource, useIspTunnel]);
 
   // Load media details (synopsis, seasons, suggested watches) and TV progress for both Movies & TV
   useEffect(() => {
@@ -559,13 +572,15 @@ export function VideoPlayerModal() {
         if (embedLang && embedLang !== "off") u.searchParams.set("ds_lang", embedLang);
       }
       const resolvedUrl = u.toString();
-      if (useIspTunnel && activeSource.tunnelUrl) {
+      const nativeIsp = hasNativeIspBypass();
+      setAndroidIspBypassEnabled(Boolean(useIspTunnel));
+      if (useIspTunnel && !nativeIsp && activeSource.tunnelUrl) {
         const tunnelOrigin = new URL(activeSource.tunnelUrl).origin;
         return `${tunnelOrigin}/t/${u.protocol.replace(":", "")}/${u.host}${u.pathname}${u.search}`;
       }
       return resolvedUrl;
     } catch {
-      return useIspTunnel && activeSource.tunnelUrl
+      return useIspTunnel && !hasNativeIspBypass() && activeSource.tunnelUrl
         ? activeSource.tunnelUrl
         : activeSource.proxiedUrl;
     }
@@ -2288,7 +2303,13 @@ export function VideoPlayerModal() {
           title={playerSession.title}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           allowFullScreen
-          referrerPolicy={isVidCore ? "no-referrer" : "origin"}
+          referrerPolicy={
+            useIspTunnel && !hasNativeIspBypass()
+              ? "no-referrer-when-downgrade"
+              : isVidCore
+              ? "no-referrer"
+              : "origin"
+          }
           onLoad={() => {
             setBuffering(false);
             if (embedAutoplayPendingRef.current) {
@@ -3490,7 +3511,13 @@ export function VideoPlayerModal() {
                                   </span>
                                   <button
                                     onClick={() => {
-                                      setUseIspTunnel((v) => !v);
+                                      const nextTunnel = !useIspTunnel;
+                                      setAndroidIspBypassEnabled(nextTunnel);
+                                      setUseIspTunnel(nextTunnel);
+                                      setBuffering(true);
+                                      if (nextTunnel && settings?.doh_enabled === "false") {
+                                        saveSettings({ doh_enabled: "true" }).catch(() => {});
+                                      }
                                       setEmbedReloadKey((k) => k + 1);
                                       setOpenMenu(null);
                                     }}

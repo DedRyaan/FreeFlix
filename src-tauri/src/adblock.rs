@@ -175,6 +175,23 @@ const BLOCKED_DOMAINS: &[&str] = &[
     "realsrv.com",
     "pubfuture-ad.com",
     "dtscout.com",
+    "propu.sh",
+    "dolohen.com",
+    "o333o.com",
+    "f6838.com",
+    "tzegilo.com",
+    "itweepin.com",
+    "highcpmgate.com",
+    "highperformanceformat.com",
+    "effectivegatecpm.com",
+    "profitableratecpm.com",
+    "profitabledisplaynetwork.com",
+    "adcash.com",
+    "exosrv.com",
+    "surfe.be",
+    "plump-plastic.com",
+    "devtools-detector",
+    "disable-devtool",
 ];
 
 const BLOCKED_PATH_PATTERNS: &[&str] = &[
@@ -205,6 +222,8 @@ const BLOCKED_PATH_PATTERNS: &[&str] = &[
     "/ipp.",
     "/sw-check-permissions",
     "/service-worker.js",
+    "/devtools-detector",
+    "/disable-devtool",
 ];
 
 // Built-in streaming/popup ABP rules always loaded even before remote uAssets finish fetching.
@@ -265,6 +284,15 @@ const BUILTIN_ABP_RULES: &str = r#"
 ||springserve.com^
 ||vidazoo.com^
 ||jwpltx.com^
+||propu.sh^
+||highcpmgate.com^
+||highperformanceformat.com^
+||effectivegatecpm.com^
+||profitableratecpm.com^
+||profitabledisplaynetwork.com^
+||adcash.com^
+||exosrv.com^
+||cloudflareinsights.com^
 ||disable-devtool^$third-party
 /popunder*.js$script,third-party
 /ads/vast$xmlhttprequest,fetch,third-party

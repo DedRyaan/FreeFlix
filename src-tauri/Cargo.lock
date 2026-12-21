@@ -1233,6 +1233,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "jni 0.21.1",
  "moka",
  "regex",
  "reqwest 0.12.28",

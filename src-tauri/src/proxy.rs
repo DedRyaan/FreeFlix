@@ -178,25 +178,38 @@ impl PlaylistTracker {
 #[derive(Clone)]
 pub struct ProxyState {
     pub http: Client,
+    pub tunnel_http: Client,
     pub port: u16,
     pub buffer: Arc<Mutex<SegmentRingBuffer>>,
     pub max_bytes: Arc<AtomicUsize>,
     in_flight: Arc<Mutex<HashSet<String>>>,
     tracker: Arc<RwLock<PlaylistTracker>>,
+    last_tunnel_origin: Arc<RwLock<Option<(String, String)>>>,
 }
 
 impl ProxyState {
     pub fn new(http: Client, port: u16, initial_buffer_mb: usize) -> Self {
+        Self::new_with_tunnel(http.clone(), http, port, initial_buffer_mb)
+    }
+
+    pub fn new_with_tunnel(
+        http: Client,
+        tunnel_http: Client,
+        port: u16,
+        initial_buffer_mb: usize,
+    ) -> Self {
         let max_bytes = Arc::new(AtomicUsize::new(
             initial_buffer_mb.clamp(8, 256) * 1024 * 1024,
         ));
         Self {
             http,
+            tunnel_http,
             port,
             buffer: Arc::new(Mutex::new(SegmentRingBuffer::new(max_bytes.clone()))),
             max_bytes,
             in_flight: Arc::new(Mutex::new(HashSet::new())),
             tracker: Arc::new(RwLock::new(PlaylistTracker::default())),
+            last_tunnel_origin: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -279,13 +292,22 @@ pub async fn start_proxy_server(
     http: Client,
     initial_buffer_mb: usize,
 ) -> anyhow::Result<ProxyState> {
+    start_proxy_server_with_tunnel(http.clone(), http, initial_buffer_mb).await
+}
+
+pub async fn start_proxy_server_with_tunnel(
+    http: Client,
+    tunnel_http: Client,
+    initial_buffer_mb: usize,
+) -> anyhow::Result<ProxyState> {
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
     let port = listener.local_addr()?.port();
-    let state = ProxyState::new(http, port, initial_buffer_mb.max(16));
+    let state = ProxyState::new_with_tunnel(http, tunnel_http, port, initial_buffer_mb.max(16));
 
     let app = Router::new()
         .route("/health", get(health_handler))
         .route("/proxy", get(proxy_handler))
+        .route("/doh-pass", any(doh_pass_handler))
         .route("/tunnel", get(tunnel_redirect_handler))
         .route("/t/{scheme}/{host}", any(tunnel_root_handler))
         .route("/t/{scheme}/{host}/{*rest}", any(tunnel_path_handler))
@@ -471,6 +493,97 @@ async fn proxy_handler(
     build_bytes_response(StatusCode::OK, bytes, &content_type, false)
 }
 
+async fn doh_pass_handler(
+    State(state): State<ProxyState>,
+    Query(query): Query<ProxyQuery>,
+    method: Method,
+    req_headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let target_url = query.url.trim().to_string();
+    let Ok(parsed) = Url::parse(&target_url) else {
+        return (StatusCode::BAD_REQUEST, "Invalid target URL").into_response();
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return (StatusCode::BAD_REQUEST, "Unsupported scheme").into_response();
+    }
+    if is_blocked_url(&target_url) {
+        return (StatusCode::FORBIDDEN, "Blocked by FreeFlix AdFilter").into_response();
+    }
+
+    let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .unwrap_or(reqwest::Method::GET);
+    let body_bytes = to_bytes(body, 2 * 1024 * 1024).await.unwrap_or_default();
+
+    let mut upstream_req = state.tunnel_http.request(req_method, &target_url);
+    for hdr in [
+        header::REFERER,
+        header::ORIGIN,
+        header::ACCEPT,
+        header::ACCEPT_LANGUAGE,
+        header::RANGE,
+        header::COOKIE,
+        header::CONTENT_TYPE,
+        header::USER_AGENT,
+        header::IF_NONE_MATCH,
+        header::IF_MODIFIED_SINCE,
+    ] {
+        if let Some(val) = req_headers.get(&hdr) {
+            upstream_req = upstream_req.header(hdr, val);
+        }
+    }
+    if let Some(xrw) = req_headers.get("x-requested-with") {
+        upstream_req = upstream_req.header("x-requested-with", xrw);
+    }
+    if !body_bytes.is_empty() {
+        upstream_req = upstream_req.body(body_bytes);
+    }
+
+    let resp = match tokio::time::timeout(Duration::from_secs(18), upstream_req.send()).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(err)) => {
+            return (StatusCode::BAD_GATEWAY, format!("DoH pass error: {err}")).into_response()
+        }
+        Err(_) => {
+            return (StatusCode::GATEWAY_TIMEOUT, "DoH pass upstream timeout").into_response()
+        }
+    };
+
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, &content_type);
+    for copy_hdr in [
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+        header::CACHE_CONTROL,
+    ] {
+        if let Some(val) = resp.headers().get(&copy_hdr) {
+            builder = builder.header(copy_hdr, val);
+        }
+    }
+    if status == StatusCode::PARTIAL_CONTENT || resp.headers().contains_key(header::CONTENT_RANGE) {
+        if let Some(val) = resp.headers().get(header::CONTENT_LENGTH) {
+            builder = builder.header(header::CONTENT_LENGTH, val);
+        }
+    }
+    for sc in resp.headers().get_all(header::SET_COOKIE) {
+        builder = builder.header(header::SET_COOKIE, sc);
+    }
+
+    let stream = resp.bytes_stream();
+    builder
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 async fn tunnel_redirect_handler(
     State(state): State<ProxyState>,
     Query(query): Query<ProxyQuery>,
@@ -544,7 +657,15 @@ async fn tunnel_referer_fallback(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
 
-    if let Some((scheme, host)) = extract_tunnel_origin_from_referer(referer) {
+    let origin = extract_tunnel_origin_from_referer(referer).or_else(|| {
+        state
+            .last_tunnel_origin
+            .try_read()
+            .ok()
+            .and_then(|g| g.clone())
+    });
+
+    if let Some((scheme, host)) = origin {
         let body_bytes = to_bytes(body, 2 * 1024 * 1024).await.unwrap_or_default();
         return forward_tunneled_request(
             state,
@@ -576,6 +697,120 @@ fn extract_tunnel_origin_from_referer(referer: &str) -> Option<(String, String)>
     }
 }
 
+fn extract_upstream_referer(referer: &str) -> Option<String> {
+    let parsed = Url::parse(referer).ok()?;
+    let rest = parsed.path().strip_prefix("/t/")?;
+    let mut parts = rest.splitn(3, '/');
+    let scheme = parts.next()?;
+    let host = parts.next()?;
+    let sub_path = parts.next().unwrap_or("");
+    if (scheme != "http" && scheme != "https") || host.is_empty() {
+        return None;
+    }
+    let mut out = format!("{scheme}://{host}/{sub_path}");
+    if let Some(q) = parsed.query().filter(|q| !q.is_empty()) {
+        out.push('?');
+        out.push_str(q);
+    }
+    Some(out)
+}
+
+fn rewrite_m3u8_for_tunnel(content: &str, base_url: &Url, proxy_port: u16) -> String {
+    let uri_attr_re = Regex::new(r#"URI="([^"]+)""#).unwrap();
+    let mut output = String::with_capacity(content.len() * 2);
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('#') {
+            if line.contains("URI=\"") {
+                let rewritten_tag = uri_attr_re.replace_all(line, |caps: &regex::Captures| {
+                    let raw_uri = &caps[1];
+                    if let Ok(abs) = base_url.join(raw_uri) {
+                        let abs_str = abs.to_string();
+                        if is_blocked_url(&abs_str) {
+                            return "URI=\"\"".to_string();
+                        }
+                        let tunneled = build_tunnel_url_for_port(proxy_port, &abs_str);
+                        format!("URI=\"{tunneled}\"")
+                    } else {
+                        caps[0].to_string()
+                    }
+                });
+                output.push_str(&rewritten_tag);
+                output.push('\n');
+            } else {
+                output.push_str(line);
+                output.push('\n');
+            }
+            continue;
+        }
+
+        if let Ok(abs) = base_url.join(line) {
+            let abs_str = abs.to_string();
+            if is_blocked_url(&abs_str) {
+                continue;
+            }
+            output.push_str(&build_tunnel_url_for_port(proxy_port, &abs_str));
+            output.push('\n');
+        } else {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+
+    output
+}
+
+fn rewrite_tunnel_css(css: &str, port: u16, scheme: &str, host: &str) -> String {
+    let tunnel_origin = format!("http://127.0.0.1:{port}/t/{scheme}/{host}");
+    let url_re = Regex::new(r#"(?i)url\(\s*(['"]?)(/[^/'")][^')]*|//[^')]+|https?://[^')]+)(['"]?)\s*\)"#).unwrap();
+    url_re
+        .replace_all(css, |caps: &regex::Captures| {
+            let quote = &caps[1];
+            let raw = caps[2].trim();
+            let close_quote = &caps[3];
+            let rewritten = if raw.starts_with("//") {
+                format!("http://127.0.0.1:{port}/t/https/{}", &raw[2..])
+            } else if raw.starts_with('/') {
+                format!("{tunnel_origin}{raw}")
+            } else if raw.starts_with("http://") || raw.starts_with("https://") {
+                if raw.contains("127.0.0.1") || raw.contains("localhost") {
+                    raw.to_string()
+                } else {
+                    build_tunnel_url_for_port(port, raw)
+                }
+            } else {
+                raw.to_string()
+            };
+            format!("url({quote}{rewritten}{close_quote})")
+        })
+        .into_owned()
+}
+
+fn sanitize_set_cookie(raw: &str) -> String {
+    let mut kept = Vec::new();
+    for (idx, part) in raw.split(';').enumerate() {
+        let trimmed = part.trim();
+        if idx == 0 {
+            kept.push(trimmed.to_string());
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower == "secure"
+            || lower.starts_with("domain=")
+            || lower == "samesite=strict"
+            || lower == "samesite=none"
+        {
+            continue;
+        }
+        kept.push(trimmed.to_string());
+    }
+    kept.join("; ")
+}
+
 fn inject_tunnel_html_rewrites(
     mut html: String,
     port: u16,
@@ -600,6 +835,11 @@ fn inject_tunnel_html_rewrites(
     }}
     return u;
   }}
+  try{{
+    if(navigator.serviceWorker&&navigator.serviceWorker.register){{
+      navigator.serviceWorker.register=function(){{return Promise.resolve({{scope:O+'/'}});}};
+    }}
+  }}catch(e){{}}
   var origFetch=window.fetch;
   if(origFetch){{
     window.fetch=function(input,init){{
@@ -616,11 +856,11 @@ fn inject_tunnel_html_rewrites(
     if(typeof u==='string')args[1]=rw(u);
     return origOpen.apply(this,args);
   }};
-  function hookSrc(Proto){{
+  function hookProp(Proto,prop){{
     if(!Proto)return;
-    var desc=Object.getOwnPropertyDescriptor(Proto,'src');
+    var desc=Object.getOwnPropertyDescriptor(Proto,prop);
     if(desc&&desc.set&&desc.configurable){{
-      Object.defineProperty(Proto,'src',{{
+      Object.defineProperty(Proto,prop,{{
         configurable:true,
         enumerable:desc.enumerable,
         get:desc.get,
@@ -628,18 +868,64 @@ fn inject_tunnel_html_rewrites(
       }});
     }}
   }}
-  hookSrc(window.HTMLIFrameElement&&HTMLIFrameElement.prototype);
-  hookSrc(window.HTMLScriptElement&&HTMLScriptElement.prototype);
+  hookProp(window.HTMLIFrameElement&&HTMLIFrameElement.prototype,'src');
+  hookProp(window.HTMLScriptElement&&HTMLScriptElement.prototype,'src');
+  hookProp(window.HTMLMediaElement&&HTMLMediaElement.prototype,'src');
+  hookProp(window.HTMLSourceElement&&HTMLSourceElement.prototype,'src');
+  hookProp(window.HTMLImageElement&&HTMLImageElement.prototype,'src');
+  hookProp(window.HTMLLinkElement&&HTMLLinkElement.prototype,'href');
+  try{{
+    var origSetAttr=Element.prototype.setAttribute;
+    Element.prototype.setAttribute=function(name,val){{
+      var ln=String(name||'').toLowerCase();
+      if((ln==='src'||ln==='href'||ln==='poster'||ln==='data-src')&&typeof val==='string'){{
+        val=rw(val);
+      }}
+      return origSetAttr.call(this,name,val);
+    }};
+  }}catch(e){{}}
 }})();</script>"#,
         tunnel_origin = tunnel_origin,
         tunnel_origin_json = serde_json::to_string(&tunnel_origin).unwrap_or_else(|_| "\"\"".into()),
         port = port
     );
 
-    // Rewrite root-relative HTML src="/..." and href="/..." (excluding protocol-relative "//")
-    let root_attr_re = Regex::new(r#"(?i)\b(src|href|action)=(["'])/([^/])"#).unwrap();
+    // Strip restrictive <meta http-equiv="Content-Security-Policy"> so tunneled http://127.0.0.1 scripts/media can run
+    let meta_csp_re = Regex::new(r#"(?is)<meta[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>"#).unwrap();
+    html = meta_csp_re.replace_all(&html, "").into_owned();
+
+    // Rewrite root-relative HTML src="/...", href="/...", poster="/..." (excluding protocol-relative "//")
+    let root_attr_re = Regex::new(r#"(?i)\b(src|href|action|poster|data-src)=(["'])/([^/])"#).unwrap();
     let replacement = format!("${{1}}=${{2}}{tunnel_origin}/${{3}}");
     html = root_attr_re.replace_all(&html, replacement.as_str()).into_owned();
+
+    // Rewrite protocol-relative "//host/..." HTML attributes
+    let proto_attr_re = Regex::new(r#"(?i)\b(src|href|action|poster|data-src)=(["'])//([^"']+)(["'])"#).unwrap();
+    let proto_repl = format!("${{1}}=${{2}}http://127.0.0.1:{port}/t/https/${{3}}${{4}}");
+    html = proto_attr_re.replace_all(&html, proto_repl.as_str()).into_owned();
+
+    // Rewrite absolute http(s):// attributes (except Turnstile/captcha/localhost) so nested iframes/scripts/media stay tunneled
+    let abs_attr_re = Regex::new(r#"(?i)\b(src|href|action|poster|data-src)=(["'])(https?)://([^"']+)(["'])"#).unwrap();
+    html = abs_attr_re
+        .replace_all(&html, |caps: &regex::Captures| {
+            let attr = &caps[1];
+            let q1 = &caps[2];
+            let sc = &caps[3];
+            let rest = &caps[4];
+            let q2 = &caps[5];
+            let lower_rest = rest.to_ascii_lowercase();
+            if lower_rest.starts_with("127.0.0.1")
+                || lower_rest.starts_with("localhost")
+                || lower_rest.contains("cloudflare.com")
+                || lower_rest.contains("challenges.cloudflare")
+                || lower_rest.contains("hcaptcha.com")
+                || lower_rest.contains("recaptcha.net")
+            {
+                return caps[0].to_string();
+            }
+            format!("{attr}={q1}http://127.0.0.1:{port}/t/{sc}/{rest}{q2}")
+        })
+        .into_owned();
 
     if let Some(pos) = html.to_ascii_lowercase().find("<head>") {
         let insert_at = pos + 6;
@@ -681,27 +967,47 @@ async fn forward_tunneled_request(
     let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
         .unwrap_or(reqwest::Method::GET);
 
-    let mut upstream_req = state
-        .http
-        .request(req_method, &target_url)
-        .header(header::ORIGIN, format!("{scheme}://{host}"))
-        .header(header::REFERER, format!("{scheme}://{host}/"))
-        .timeout(Duration::from_secs(15));
+    let incoming_referer = req_headers
+        .get(header::REFERER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let upstream_referer = extract_upstream_referer(incoming_referer)
+        .unwrap_or_else(|| format!("{scheme}://{host}/"));
+    let upstream_origin = format!("{scheme}://{host}");
 
-    if let Some(ct) = req_headers.get(header::CONTENT_TYPE) {
-        upstream_req = upstream_req.header(header::CONTENT_TYPE, ct);
+    let mut upstream_req = state
+        .tunnel_http
+        .request(req_method, &target_url)
+        .header(header::ORIGIN, &upstream_origin)
+        .header(header::REFERER, &upstream_referer);
+
+    for fwd_name in [
+        header::CONTENT_TYPE,
+        header::RANGE,
+        header::ACCEPT,
+        header::ACCEPT_LANGUAGE,
+        header::IF_NONE_MATCH,
+        header::IF_MODIFIED_SINCE,
+        header::COOKIE,
+    ] {
+        if let Some(val) = req_headers.get(&fwd_name) {
+            upstream_req = upstream_req.header(fwd_name, val);
+        }
     }
-    if let Some(rng) = req_headers.get(header::RANGE) {
-        upstream_req = upstream_req.header(header::RANGE, rng);
+    if let Some(xrw) = req_headers.get("x-requested-with") {
+        upstream_req = upstream_req.header("x-requested-with", xrw);
     }
     if !body_bytes.is_empty() {
         upstream_req = upstream_req.body(body_bytes);
     }
 
-    let resp = match upstream_req.send().await {
-        Ok(r) => r,
-        Err(err) => {
+    let resp = match tokio::time::timeout(Duration::from_secs(18), upstream_req.send()).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(err)) => {
             return (StatusCode::BAD_GATEWAY, format!("Tunnel error: {err}")).into_response()
+        }
+        Err(_) => {
+            return (StatusCode::GATEWAY_TIMEOUT, "Tunnel upstream response timeout").into_response()
         }
     };
 
@@ -713,18 +1019,64 @@ async fn forward_tunneled_request(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_string();
+    let ct_lower = content_type.to_ascii_lowercase();
 
-    if content_type.to_ascii_lowercase().contains("text/html") {
+    let set_cookies: Vec<String> = resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(sanitize_set_cookie)
+        .collect();
+
+    let final_scheme = final_url.scheme().to_string();
+    let final_host = final_url
+        .host_str()
+        .map(|h| match final_url.port() {
+            Some(p) => format!("{h}:{p}"),
+            None => h.to_string(),
+        })
+        .unwrap_or_else(|| host.clone());
+
+    if ct_lower.contains("text/html") {
+        if let Ok(mut guard) = state.last_tunnel_origin.try_write() {
+            *guard = Some((final_scheme.clone(), final_host.clone()));
+        }
         let html = resp.text().await.unwrap_or_default();
-        let final_scheme = final_url.scheme();
-        let final_host = final_url
-            .host_str()
-            .map(|h| match final_url.port() {
-                Some(p) => format!("{h}:{p}"),
-                None => h.to_string(),
-            })
-            .unwrap_or(host);
-        let rewritten = inject_tunnel_html_rewrites(html, state.port, final_scheme, &final_host);
+        let rewritten =
+            inject_tunnel_html_rewrites(html, state.port, &final_scheme, &final_host);
+        let mut builder = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, &content_type);
+        for c in &set_cookies {
+            builder = builder.header(header::SET_COOKIE, c);
+        }
+        return builder
+            .body(Body::from(rewritten))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+
+    let is_m3u8 = target_url.to_ascii_lowercase().contains(".m3u8")
+        || final_url.path().to_ascii_lowercase().ends_with(".m3u8")
+        || ct_lower.contains("mpegurl");
+    if is_m3u8 {
+        if let Ok(text) = resp.text().await {
+            let rewritten = rewrite_m3u8_for_tunnel(&text, &final_url, state.port);
+            return Response::builder()
+                .status(status)
+                .header(
+                    header::CONTENT_TYPE,
+                    "application/vnd.apple.mpegurl; charset=utf-8",
+                )
+                .body(Body::from(rewritten))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+        return (StatusCode::BAD_GATEWAY, "Failed to read tunneled playlist").into_response();
+    }
+
+    if ct_lower.contains("text/css") {
+        let css = resp.text().await.unwrap_or_default();
+        let rewritten = rewrite_tunnel_css(&css, state.port, &final_scheme, &final_host);
         return Response::builder()
             .status(status)
             .header(header::CONTENT_TYPE, &content_type)
@@ -732,11 +1084,30 @@ async fn forward_tunneled_request(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
-    let bytes = resp.bytes().await.unwrap_or_default();
-    Response::builder()
+    // Stream all binary/media/JS/API responses directly without buffering in RAM
+    let mut builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, &content_type)
-        .body(Body::from(bytes))
+        .header(header::CONTENT_TYPE, &content_type);
+    for copy_hdr in [
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+        header::CACHE_CONTROL,
+    ] {
+        if let Some(val) = resp.headers().get(&copy_hdr) {
+            builder = builder.header(copy_hdr, val);
+        }
+    }
+    if status == StatusCode::PARTIAL_CONTENT || resp.headers().contains_key(header::CONTENT_RANGE) {
+        if let Some(val) = resp.headers().get(header::CONTENT_LENGTH) {
+            builder = builder.header(header::CONTENT_LENGTH, val);
+        }
+    }
+    for c in &set_cookies {
+        builder = builder.header(header::SET_COOKIE, c);
+    }
+    let stream = resp.bytes_stream();
+    builder
+        .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -1079,5 +1450,79 @@ seg002.ts
             .unwrap();
         assert_eq!(fallback_resp.status(), reqwest::StatusCode::OK);
         assert_eq!(fallback_resp.text().await.unwrap(), "console.log('ok');");
+
+        // Verify fallback still works even when Referer was truncated to origin-only
+        let origin_only_resp = http
+            .get(format!("http://127.0.0.1:{}/assets/app.js", proxy.port))
+            .header(header::REFERER, format!("http://127.0.0.1:{}/", proxy.port))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(origin_only_resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(origin_only_resp.text().await.unwrap(), "console.log('ok');");
+    }
+
+    #[test]
+    fn tunnel_rewrites_m3u8_and_css_to_tunnel_routes() {
+        let base = Url::parse("https://cdn.example.com/hls/master.m3u8").unwrap();
+        let m3u8 = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"/keys/k.bin\"\nseg0.ts\nhttps://other.cdn.net/seg1.ts\n";
+        let out = rewrite_m3u8_for_tunnel(m3u8, &base, 41234);
+        assert!(out.contains("http://127.0.0.1:41234/t/https/cdn.example.com/keys/k.bin"));
+        assert!(out.contains("http://127.0.0.1:41234/t/https/cdn.example.com/hls/seg0.ts"));
+        assert!(out.contains("http://127.0.0.1:41234/t/https/other.cdn.net/seg1.ts"));
+
+        let css = "@font-face{src:url('/fonts/a.woff2')} body{background:url(\"https://img.cdn.net/bg.jpg\")}";
+        let css_out = rewrite_tunnel_css(css, 41234, "https", "example.com");
+        assert!(css_out.contains("http://127.0.0.1:41234/t/https/example.com/fonts/a.woff2"));
+        assert!(css_out.contains("http://127.0.0.1:41234/t/https/img.cdn.net/bg.jpg"));
+    }
+
+    #[tokio::test]
+    async fn doh_pass_streams_response_and_blocks_ads() {
+        let upstream = Router::new().route(
+            "/embed/test",
+            get(|| async {
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                        (header::SET_COOKIE, "session=abc123; Path=/; HttpOnly"),
+                    ],
+                    "<html>hello-doh-pass</html>",
+                )
+            }),
+        );
+
+        let up_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_port = up_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            axum::serve(up_listener, upstream).await.unwrap();
+        });
+
+        let http = Client::new();
+        let proxy = start_proxy_server(http.clone(), 16).await.unwrap();
+
+        let target = format!("http://127.0.0.1:{up_port}/embed/test");
+        let resp = http
+            .get(format!("http://127.0.0.1:{}/doh-pass", proxy.port))
+            .query(&[("url", target.as_str())])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert!(resp
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .contains("session=abc123"));
+        assert_eq!(resp.text().await.unwrap(), "<html>hello-doh-pass</html>");
+
+        let ad_resp = http
+            .get(format!("http://127.0.0.1:{}/doh-pass", proxy.port))
+            .query(&[("url", "https://doubleclick.net/pixel.js")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ad_resp.status(), reqwest::StatusCode::FORBIDDEN);
     }
 }

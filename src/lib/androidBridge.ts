@@ -13,6 +13,7 @@ export interface FreeFlixAndroidBridge {
   setMediaVolume?: (level: number) => number;
   getScreenBrightness?: () => number;
   setScreenBrightness?: (level: number) => number;
+  setIspBypassEnabled?: (enabled: boolean) => void;
 }
 
 declare const __FREEFLIX_ANDROID_BUILD__: boolean | undefined;
@@ -230,5 +231,19 @@ export function setAndroidScreenBrightness(level: number): number | null {
     return typeof val === "number" && Number.isFinite(val) ? val : null;
   } catch {
     return null;
+  }
+}
+
+export function hasNativeIspBypass(): boolean {
+  if (typeof window === "undefined") return false;
+  return typeof window.FreeFlixAndroid?.setIspBypassEnabled === "function";
+}
+
+export function setAndroidIspBypassEnabled(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.FreeFlixAndroid?.setIspBypassEnabled?.(enabled);
+  } catch {
+    // ignore
   }
 }

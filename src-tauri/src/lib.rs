@@ -10,7 +10,7 @@ pub mod proxy;
 pub mod stream;
 pub mod tmdb;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
@@ -33,9 +33,63 @@ use crate::db::Database;
 use crate::doh::DohResolver;
 use crate::intro::IntroClient;
 use crate::primewire::PrimeWireClient;
-use crate::proxy::{start_proxy_server, ProxyState};
+use crate::proxy::{start_proxy_server_with_tunnel, ProxyState};
 use crate::stream::ProviderManager;
 use crate::tmdb::TmdbClient;
+
+static ANDROID_ADBLOCK: OnceLock<AdblockEngine> = OnceLock::new();
+static ANDROID_PROXY_PORT: OnceLock<u16> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_freeflix_mobile_MainActivity_nativeGetProxyPort(
+    _env: jni::JNIEnv,
+    _class: jni::objects::JObject,
+) -> jni::sys::jint {
+    ANDROID_PROXY_PORT.get().copied().unwrap_or(0) as jni::sys::jint
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_freeflix_mobile_MainActivity_nativeGetPlayerBridgeScript(
+    env: jni::JNIEnv,
+    _class: jni::objects::JObject,
+) -> jni::sys::jstring {
+    match env.new_string(PLAYER_BRIDGE_SCRIPT) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_freeflix_mobile_MainActivity_nativeShouldBlockUrl(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JObject,
+    j_url: jni::objects::JString,
+    j_referer: jni::objects::JString,
+    j_req_type: jni::objects::JString,
+) -> jni::sys::jboolean {
+    let url: String = env
+        .get_string(&j_url)
+        .map(Into::into)
+        .unwrap_or_default();
+    let referer: String = env
+        .get_string(&j_referer)
+        .map(Into::into)
+        .unwrap_or_default();
+    let req_type: String = env
+        .get_string(&j_req_type)
+        .map(Into::into)
+        .unwrap_or_else(|_| "other".to_string());
+
+    let blocked = ANDROID_ADBLOCK
+        .get()
+        .map(|engine| engine.should_block(&url, &referer, "cross-site", &req_type, "GET"))
+        .unwrap_or_else(|| adblock::is_blocked_url(&url));
+
+    if blocked { 1 } else { 0 }
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -474,19 +528,29 @@ fn install_webview2_adblock(window: &tauri::WebviewWindow, adblock: AdblockEngin
 const PLAYER_BRIDGE_SCRIPT: &str = r#"
 (function() {
   if (window === window.top) return;
-  if (/(^|\.)cloudflare\.com$/i.test(window.location.hostname)) return;
+  if (/(^|\.)(cloudflare\.com|hcaptcha\.com|recaptcha\.net)$/i.test(window.location.hostname)) return;
   if (window.__freeflixBridgeInstalled) return;
   window.__freeflixBridgeInstalled = true;
 
-  // Hardened popup/popunder & push-notification blocker inside third-party player iframes
+  // Hardened popup/popunder & push-notification blocker inside third-party player iframes.
+  // Returns an inert stub Window object so anti-adblock popup-check gates unlock playback silently without opening any window.
+  var freeflixFakeWindow = {
+    closed: false,
+    close: function() { this.closed = true; },
+    focus: function() {},
+    blur: function() {},
+    postMessage: function() {},
+    opener: null,
+    location: { href: 'about:blank', replace: function() {}, assign: function() {} }
+  };
   try {
     Object.defineProperty(window, 'open', {
-      value: function() { return null; },
+      value: function() { return freeflixFakeWindow; },
       writable: false,
       configurable: false
     });
   } catch (e) {
-    try { window.open = function() { return null; }; } catch (e2) {}
+    try { window.open = function() { return freeflixFakeWindow; }; } catch (e2) {}
   }
 
   try {
@@ -520,7 +584,7 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
   var IPP_AD_TEXT_RE = /click\s*here|to\s*continue\s*watching|are\s*you\s*18\+|confirm!|allow\s*notifications|tap\s*ok|1xbet|casino|betting|your\s*device\s*is|download\s*now|install\s*extension|update\s*browser|claim\s*your/i;
 
   function isProtectedPlayerElement(el) {
-    if (!el || el.id === 'ad-detector' || el.id === 'embed-root') return true;
+    if (!el || el.id === 'ad-detector' || el.id === 'embed-root' || el.id === 'player-button-container' || el.id === 'player-button') return true;
     if (el.tagName === 'VIDEO' || el.tagName === 'BODY' || el.tagName === 'HTML') return true;
     if (el.src && /cloudflare\.com/i.test(el.src)) return true;
     if (el.closest && el.closest('[class*="turnstile" i], [id*="cf-" i], [class*="cf-" i]')) return true;
@@ -559,6 +623,22 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
   function sweepInPageAdsInRoot(root) {
     if (!root || !root.querySelectorAll) return;
     try {
+      // Protect #player-button-container ad-click gate overlays and never strip high-zIndex gate divs that carry direct onclick handlers
+      var nonRemoveHideSelectors = [
+        '[aria-label*="opens in a new tab" i]:not(#player-button-container)',
+        '[aria-label^="Ad " i]:not(#player-button-container)'
+      ];
+      for (var nr = 0; nr < nonRemoveHideSelectors.length; nr++) {
+        var nrFound = root.querySelectorAll(nonRemoveHideSelectors[nr]);
+        for (var nj = 0; nj < nrFound.length; nj++) {
+          if (!isProtectedPlayerElement(nrFound[nj])) {
+            nrFound[nj].style.setProperty('display', 'none', 'important');
+            nrFound[nj].style.setProperty('pointer-events', 'none', 'important');
+            nrFound[nj].style.setProperty('visibility', 'hidden', 'important');
+          }
+        }
+      }
+
       var explicitSelectors = [
         'a[target="_blank"][style*="position: fixed"]',
         'a[target="_blank"][style*="position:fixed"]',
@@ -637,8 +717,8 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
         } catch (err) {}
       }
 
-      // If an invisible full-screen overlay sits above <video>, disable its pointerEvents so clicks hit controls
-      if (target.tagName && target.tagName !== 'VIDEO' && target.tagName !== 'BUTTON' && target.tagName !== 'INPUT') {
+      // If an invisible full-screen overlay sits above <video> without a direct gate onclick, disable its pointerEvents so clicks hit controls
+      if (target.tagName && target.tagName !== 'VIDEO' && target.tagName !== 'BUTTON' && target.tagName !== 'INPUT' && target.id !== 'player-button-container' && typeof target.onclick !== 'function') {
         var rect = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
         if (rect && rect.width > window.innerWidth * 0.65 && rect.height > window.innerHeight * 0.65) {
           var cs = window.getComputedStyle ? window.getComputedStyle(target) : null;
@@ -660,12 +740,40 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
 
   document.addEventListener('click', neutralizeTrap, true);
   document.addEventListener('pointerdown', neutralizeTrap, true);
+  document.addEventListener('pointerup', neutralizeTrap, true);
+  document.addEventListener('touchstart', neutralizeTrap, true);
+  document.addEventListener('touchend', neutralizeTrap, true);
   document.addEventListener('mousedown', neutralizeTrap, true);
+
+  // Neutralize off-origin programmatic popunder/redirect navigations inside third-party embeds
+  try {
+    var origAssign = window.location.assign ? window.location.assign.bind(window.location) : null;
+    var origReplace = window.location.replace ? window.location.replace.bind(window.location) : null;
+    var isBlockedRedirect = function(u) {
+      if (typeof u !== 'string') return false;
+      try {
+        var dest = new URL(u, window.location.href);
+        if (dest.protocol !== 'http:' && dest.protocol !== 'https:') return true;
+        if (dest.origin !== window.location.origin && !/(^|\.)(cloudflare\.com|primewire\.mov|vidlink\.pro|vidsrc\.|vidcore\.|vidfast\.)/i.test(dest.hostname)) {
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    };
+    if (origAssign) {
+      window.location.assign = function(u) { if (!isBlockedRedirect(u)) return origAssign(u); };
+    }
+    if (origReplace) {
+      window.location.replace = function(u) { if (!isBlockedRedirect(u)) return origReplace(u); };
+    }
+  } catch (e) {}
 
   var lastTimeSent = 0;
   var lastHostPlayClickAt = 0;
   var cleanUIRequested = false;
   var pipFitRequested = false;
+  var playRequestedByHost = false;
+  var userPausedByHost = false;
 
   function ensurePipFitStyle() {
     if (document.getElementById('freeflix-pip-fit-css')) return;
@@ -857,16 +965,38 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
       return;
     }
 
-    // Inside nested video host sub-frame (e.g. Voe / PrimeVid / Filemoon): click explicit player overlay button only
+    // Inside nested video host sub-frame (e.g. Voe / PrimeVid / Filemoon): unlock ad-gate overlays or click player play button
     var now = Date.now();
-    if (now - lastHostPlayClickAt < 2500) return;
+    if (now - lastHostPlayClickAt < 450) return;
     try {
+      // Check for invisible direct-link gate divs created by players like PrimeSunny (ut())
+      var gateDivs = document.querySelectorAll('div');
+      for (var gi = 0; gi < gateDivs.length; gi++) {
+        var gd = gateDivs[gi];
+        if (typeof gd.onclick === 'function' && gd.id !== 'player-button-container') {
+          var gcs = window.getComputedStyle ? window.getComputedStyle(gd) : null;
+          var gz = gcs ? parseInt(gcs.zIndex || '0', 10) : 0;
+          if (gz >= 9000 && !(gd.innerText || '').trim()) {
+            lastHostPlayClickAt = now;
+            gd.click();
+            return;
+          }
+        }
+      }
+      var pbc = document.getElementById('player-button-container');
+      if (pbc && typeof pbc.onclick === 'function') {
+        lastHostPlayClickAt = now;
+        pbc.click();
+        return;
+      }
+      if (now - lastHostPlayClickAt < 2000) return;
       var btn = document.querySelector(
-        '.vjs-big-play-button, .plyr__control--overlaid, .jw-icon-display, [aria-label="Play" i], button[class*="play" i]:not([class*="ad" i])'
+        '.vjs-big-play-button, .plyr__control--overlaid, .jw-icon-display, .netflix-play-button, [aria-label="Play video" i], [aria-label="Play" i], button[class*="play" i]:not([class*="ad" i])'
       );
       if (btn && !btn.closest('a[target="_blank"], [class*="cf-turnstile" i], .bar')) {
         var r = btn.getBoundingClientRect ? btn.getBoundingClientRect() : null;
-        if (r && r.width > 10 && r.height > 10) {
+        var isKnownOverlayBtn = btn.classList && (btn.classList.contains('netflix-play-button') || btn.classList.contains('vjs-big-play-button'));
+        if (isKnownOverlayBtn || (r && r.width > 10 && r.height > 10)) {
           lastHostPlayClickAt = now;
           btn.click();
         }
@@ -1129,6 +1259,16 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
     document.addEventListener(evtName, function(e) {
       var target = e.target;
       if (target && target.tagName === 'VIDEO') {
+        if (evtName === 'play') playRequestedByHost = false;
+        if ((evtName === 'loadedmetadata' || evtName === 'durationchange') && playRequestedByHost && !userPausedByHost && target.paused) {
+          playRequestedByHost = false;
+          target.play().catch(function() {
+            try {
+              target.muted = true;
+              target.play().then(function() { target.muted = false; }).catch(function() {});
+            } catch (err) {}
+          });
+        }
         postVideoEvent(evtName, target);
       }
     }, true);
@@ -1152,6 +1292,26 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
       postVideoEvent(v.ended ? 'ended' : 'timeupdate', v);
     }
   }, 1000);
+
+  function startVideoOrWrapper(v) {
+    try {
+      var jw = findJwPlayer();
+      if (jw && typeof jw.play === 'function') {
+        var st = jw.getState ? String(jw.getState()).toLowerCase() : '';
+        if (st === 'idle' || st === 'paused' || st === '') {
+          jw.play(true);
+        }
+      }
+    } catch (e) {}
+    if (v && typeof v.play === 'function') {
+      v.play().catch(function() {
+        try {
+          v.muted = true;
+          v.play().then(function() { v.muted = false; }).catch(function() {});
+        } catch (err) {}
+      });
+    }
+  }
 
   window.addEventListener('message', function(e) {
     var d = e.data;
@@ -1224,16 +1384,25 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
     if (v) {
       try {
         if (d.command === 'seek' && typeof d.value === 'number' && isFinite(d.value)) {
-          v.currentTime = Math.max(0, d.value);
+          var targetPos = Math.max(0, d.value);
+          var jwS = findJwPlayer();
+          if (jwS && typeof jwS.seek === 'function') {
+            jwS.seek(targetPos);
+          } else {
+            v.currentTime = targetPos;
+          }
           postVideoEvent('seeked', v);
         } else if (d.command === 'play') {
-          v.play().catch(function() {
-            try {
-              v.muted = true;
-              v.play().then(function() { v.muted = false; }).catch(function() {});
-            } catch (e) {}
-          });
+          userPausedByHost = false;
+          playRequestedByHost = true;
+          startVideoOrWrapper(v);
         } else if (d.command === 'pause') {
+          userPausedByHost = true;
+          playRequestedByHost = false;
+          try {
+            var jwP = findJwPlayer();
+            if (jwP && typeof jwP.pause === 'function') jwP.pause(true);
+          } catch (e) {}
           v.pause();
         } else if (d.command === 'setRate' && typeof d.value === 'number') {
           v.playbackRate = d.value;
@@ -1245,7 +1414,13 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
         }
       } catch (err) {}
     } else if (d.command === 'play') {
+      userPausedByHost = false;
+      playRequestedByHost = true;
+      startVideoOrWrapper(null);
       trySafeAutoPlay();
+    } else if (d.command === 'pause') {
+      userPausedByHost = true;
+      playRequestedByHost = false;
     }
     // Forward down to nested iframes (e.g. PrimeWire -> PrimeVid/Filemoon)
     var frames = document.querySelectorAll('iframe');
@@ -1257,6 +1432,60 @@ const PLAYER_BRIDGE_SCRIPT: &str = r#"
       } catch (err) {}
     }
   });
+
+  // Auto-kick initial playback once per embed sub-frame when no active <video> is playing yet
+  (function kickInitialPlayback() {
+    var attempts = 0;
+    var timer = setInterval(function() {
+      attempts++;
+      if (userPausedByHost || attempts > 16) {
+        clearInterval(timer);
+        return;
+      }
+      sweepAllAds();
+      var jwK = findJwPlayer();
+      var jwState = jwK && jwK.getState ? String(jwK.getState()).toLowerCase() : '';
+      var v = findActiveVideo();
+      if (v || jwK) {
+        if (!userPausedByHost && attempts <= 14) {
+          // Click #player-button-container if its ad-gate / play onclick is still attached
+          var clickedGate = false;
+          var pbcK = document.getElementById('player-button-container');
+          if (pbcK && typeof pbcK.onclick === 'function') {
+            pbcK.click();
+            clickedGate = true;
+          }
+          // Click any remaining direct-link gate overlay above JWPlayer while paused/idle
+          if (!clickedGate) {
+            var gateDivs = document.querySelectorAll('div');
+            for (var gi = 0; gi < gateDivs.length; gi++) {
+              var gd = gateDivs[gi];
+              if (typeof gd.onclick === 'function' && gd.id !== 'player-button-container') {
+                var gcs = window.getComputedStyle ? window.getComputedStyle(gd) : null;
+                var gz = gcs ? parseInt(gcs.zIndex || '0', 10) : 0;
+                if (gz >= 9000 && !(gd.innerText || '').trim()) {
+                  gd.click();
+                  clickedGate = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!clickedGate && (jwState === 'idle' || jwState === 'paused' || (v && v.paused))) {
+            startVideoOrWrapper(v);
+          }
+        }
+        if (v && !v.paused && jwState !== 'idle' && v.currentTime > 0.5) {
+          clearInterval(timer);
+        }
+        return;
+      }
+      if (!hasVisibleTurnstile()) {
+        playRequestedByHost = true;
+        trySafeAutoPlay();
+      }
+    }, 500);
+  })();
 })();
 "#;
 
@@ -1310,7 +1539,19 @@ pub fn run() {
             let intro = IntroClient::new(http.clone(), caches.clone());
             let primewire = PrimeWireClient::new(http.clone(), caches.clone());
             let adblock = AdblockEngine::load_or_init(&app_data_dir);
+            let _ = ANDROID_ADBLOCK.set(adblock.clone());
             adblock.spawn_background_refresh(http.clone());
+
+            let tunnel_doh = DohResolver::new(true);
+            let tunnel_http = Client::builder()
+                .dns_resolver(Arc::new(tunnel_doh))
+                .connect_timeout(Duration::from_secs(8))
+                .pool_max_idle_per_host(16)
+                .pool_idle_timeout(Duration::from_secs(90))
+                .tcp_keepalive(Duration::from_secs(60))
+                .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                .build()
+                .unwrap_or_else(|_| http.clone());
 
             let buffer_mb = db
                 .get_setting("proxy_buffer_size_mb")
@@ -1319,8 +1560,13 @@ pub fn run() {
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(64);
 
-            let proxy = tauri::async_runtime::block_on(start_proxy_server(http.clone(), buffer_mb))
-                .expect("Failed to start local HLS proxy server");
+            let proxy = tauri::async_runtime::block_on(start_proxy_server_with_tunnel(
+                http.clone(),
+                tunnel_http,
+                buffer_mb,
+            ))
+            .expect("Failed to start local HLS proxy server");
+            let _ = ANDROID_PROXY_PORT.set(proxy.port);
 
             let providers =
                 ProviderManager::new(http.clone(), db.clone(), caches.clone(), proxy.clone());

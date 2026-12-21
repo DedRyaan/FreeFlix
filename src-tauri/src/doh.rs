@@ -76,6 +76,15 @@ impl DohResolver {
     /// Resolve a domain name to IP addresses using DoH (with TTL cache),
     /// falling back to system DNS when disabled or offline.
     pub async fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        self.resolve_ips_mode(host, false).await
+    }
+
+    /// Force DoH resolution regardless of global `doh_enabled` flag (used by ISP Bypass Tunnel).
+    pub async fn resolve_ips_force_doh(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        self.resolve_ips_mode(host, true).await
+    }
+
+    async fn resolve_ips_mode(&self, host: &str, force_doh: bool) -> Result<Vec<IpAddr>, String> {
         let trimmed = host.trim().trim_end_matches('.');
         if trimmed.eq_ignore_ascii_case("localhost") {
             return Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]);
@@ -84,7 +93,7 @@ impl DohResolver {
             return Ok(vec![ip]);
         }
 
-        if self.is_enabled() {
+        if force_doh || self.is_enabled() {
             if let Some(cached) = self.get_cached(trimmed) {
                 return Ok(cached);
             }
@@ -143,14 +152,26 @@ impl DohResolver {
             "https://1.1.1.1/dns-query",
             "https://1.0.0.1/dns-query",
             "https://8.8.8.8/resolve",
+            "https://9.9.9.9:5053/dns-query",
         ];
 
-        for endpoint in endpoints {
-            if let Some(res) = self.query_single_doh(endpoint, host).await {
-                return Some(res);
-            }
-        }
-        None
+        let futures: Vec<_> = endpoints
+            .into_iter()
+            .map(|endpoint| {
+                let this = self.clone();
+                let host_owned = host.to_string();
+                Box::pin(async move {
+                    this.query_single_doh(endpoint, &host_owned)
+                        .await
+                        .ok_or(())
+                })
+            })
+            .collect();
+
+        futures_util::future::select_ok(futures)
+            .await
+            .ok()
+            .map(|(res, _rest)| res)
     }
 
     async fn query_single_doh(&self, endpoint: &str, host: &str) -> Option<(Vec<IpAddr>, u64)> {

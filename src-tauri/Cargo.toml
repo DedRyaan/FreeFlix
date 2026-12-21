@@ -1,6 +1,6 @@
 [package]
 name = "freeflix"
-version = "0.6.3"
+version = "0.6.4"
 description = "High-performance Netflix-style desktop media streaming app"
 authors = ["FreeFlix"]
 edition = "2021"
@@ -44,6 +44,9 @@ tauri-plugin-updater = "2"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [profile.release]
 panic = "abort"
