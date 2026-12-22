@@ -41,6 +41,8 @@ export interface PlayerSession {
 }
 
 let autoSyncTimer: number | null = null;
+let updateRetryTimer: number | null = null;
+let updateRetryCount = 0;
 let syncQueued = false;
 let queuedBroadcast = false;
 let queuedForceFull = false;
@@ -232,8 +234,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       console.error("Bootstrap error:", err);
     }
-    await get().refreshHomeFeed();
+    // Check for updates immediately in parallel (don't block behind slow mobile Home Feed loading).
     get().checkUpdates(true).catch(() => {});
+    await get().refreshHomeFeed();
   },
 
   refreshHomeFeed: async () => {
@@ -543,16 +546,24 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   checkUpdates: async (silent = false) => {
     if (get().updateChecking) return null;
+    if (updateRetryTimer !== null) {
+      window.clearTimeout(updateRetryTimer);
+      updateRetryTimer = null;
+    }
+    if (!silent) {
+      updateRetryCount = 0;
+    }
     set({
       updateChecking: true,
       updateStatusMessage: silent ? get().updateStatusMessage : null,
-      lastUpdateCheckAt: Date.now(),
     });
     try {
       const res = await api.checkForUpdates();
+      updateRetryCount = 0;
       set({
         updateChecking: false,
         updateInfo: res,
+        lastUpdateCheckAt: Date.now(),
         updateStatusMessage:
           !res.available && !silent
             ? `You are on the latest version (v${res.currentVersion}).`
@@ -567,6 +578,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         updateStatusMessage: silent ? get().updateStatusMessage : formatError(err),
         updateInfo: silent ? get().updateInfo : null,
       });
+      // On mobile cold-start (e.g. LTE waking up), retry silent checks shortly without
+      // stamping lastUpdateCheckAt so the prompt appears automatically without opening Settings.
+      if (silent && updateRetryCount < 2) {
+        const delayMs = updateRetryCount === 0 ? 4000 : 10000;
+        updateRetryCount += 1;
+        updateRetryTimer = window.setTimeout(() => {
+          updateRetryTimer = null;
+          if (!get().updateInfo?.available) {
+            get().checkUpdates(true).catch(() => {});
+          }
+        }, delayMs);
+      }
       return null;
     }
   },
