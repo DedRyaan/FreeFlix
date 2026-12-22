@@ -19,7 +19,7 @@ import type {
   WatchlistItem,
 } from "../types/media";
 
-export type ActiveTab = "home" | "movies" | "tv" | "mylist" | "primewire";
+export type ActiveTab = "home" | "movies" | "tv" | "mylist";
 
 export interface PlayerSession {
   tmdbId: number;
@@ -66,6 +66,7 @@ interface AppState {
   syncing: boolean;
   syncLive: boolean;
   syncOpen: boolean;
+  pendingPairCode: string | null;
   syncNotice: string | null;
   lastSyncError: string | null;
   lastSyncResult: SyncResult | null;
@@ -98,6 +99,7 @@ interface AppState {
   setSearchOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setSyncOpen: (open: boolean) => void;
+  setPendingPairCode: (code: string | null) => void;
   setSyncNotice: (msg: string | null) => void;
 
   bootstrap: () => Promise<void>;
@@ -107,6 +109,18 @@ interface AppState {
 
   syncCloud: (forceFull?: boolean, broadcast?: boolean) => Promise<SyncResult | null>;
   pairWithCode: (rawCode: string, customUrl?: string, customKey?: string) => Promise<boolean>;
+  createEncryptedSync: (
+    syncCode: string,
+    pin: string,
+    customUrl?: string,
+    customKey?: string
+  ) => Promise<boolean>;
+  joinEncryptedSync: (
+    rawCode: string,
+    pin: string,
+    customUrl?: string,
+    customKey?: string
+  ) => Promise<boolean>;
   unlinkSync: () => Promise<void>;
   scheduleAutoSync: (delayMs?: number, broadcast?: boolean) => void;
 
@@ -151,6 +165,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncing: false,
   syncLive: false,
   syncOpen: false,
+  pendingPairCode: null,
   syncNotice: null,
   lastSyncError: null,
   lastSyncResult: null,
@@ -183,6 +198,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSearchOpen: (open) => set({ searchOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setSyncOpen: (open) => set({ syncOpen: open }),
+  setPendingPairCode: (code) => set({ pendingPairCode: code }),
   setSyncNotice: (msg) => set({ syncNotice: msg }),
 
   bootstrap: async () => {
@@ -335,6 +351,89 @@ export const useAppStore = create<AppState>((set, get) => ({
     }, delayMs);
   },
 
+  createEncryptedSync: async (syncCode, pin, customUrl, customKey) => {
+    const code = extractSyncCode(syncCode);
+    set({ syncing: true, lastSyncError: null });
+    try {
+      const res = await api.syncCreateEncrypted(code, pin, customUrl, customKey);
+      const settings = await api.getSettings();
+      await get().refreshUserLists();
+      syncRealtime.connect({
+        syncCode: code,
+        supabaseUrl: settings?.sync_supabase_url,
+        supabaseKey: settings?.sync_supabase_key,
+        onRemoteHint: () => {
+          get().syncCloud(false, false).catch(() => {});
+        },
+        onReconnect: () => {
+          get().syncCloud(false, false).catch(() => {});
+        },
+        onStatusChange: (connected) => {
+          set({ syncLive: connected });
+        },
+      });
+      syncRealtime.notifyPeers();
+      set({
+        syncing: false,
+        lastSyncError: null,
+        lastSyncResult: res,
+        settings,
+        syncNotice: "Encrypted sync created & protected with your PIN!",
+      });
+      window.setTimeout(() => {
+        if (get().syncNotice === "Encrypted sync created & protected with your PIN!") {
+          set({ syncNotice: null });
+        }
+      }, 4000);
+      return true;
+    } catch (err: unknown) {
+      set({ syncing: false, lastSyncError: formatError(err) });
+      return false;
+    }
+  },
+
+  joinEncryptedSync: async (rawCode, pin, customUrl, customKey) => {
+    const code = extractSyncCode(rawCode);
+    set({ syncing: true, lastSyncError: null });
+    try {
+      const res = await api.syncJoinEncrypted(code, pin, customUrl, customKey);
+      const settings = await api.getSettings();
+      await get().refreshUserLists();
+      syncRealtime.connect({
+        syncCode: code,
+        supabaseUrl: settings?.sync_supabase_url,
+        supabaseKey: settings?.sync_supabase_key,
+        onRemoteHint: () => {
+          get().syncCloud(false, false).catch(() => {});
+        },
+        onReconnect: () => {
+          get().syncCloud(false, false).catch(() => {});
+        },
+        onStatusChange: (connected) => {
+          set({ syncLive: connected });
+        },
+      });
+      syncRealtime.notifyPeers();
+      set({
+        syncing: false,
+        lastSyncError: null,
+        lastSyncResult: res,
+        settings,
+        pendingPairCode: null,
+        syncNotice: "PIN verified — encrypted devices linked!",
+      });
+      window.setTimeout(() => {
+        if (get().syncNotice === "PIN verified — encrypted devices linked!") {
+          set({ syncNotice: null });
+        }
+      }, 4000);
+      return true;
+    } catch (err: unknown) {
+      set({ syncing: false, lastSyncError: formatError(err) });
+      return false;
+    }
+  },
+
   pairWithCode: async (rawCode, customUrl, customKey) => {
     const code = extractSyncCode(rawCode);
     if (code.length < 12 || code.length > 128) {
@@ -343,7 +442,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       return false;
     }
-    const updates: Record<string, string> = { sync_code: code, sync_last_at: "0" };
+    // Safety guard: never allow joining a PIN-protected v2 vault without verifying the PIN first.
+    const status = await api
+      .syncCheckVaultStatus(code, customUrl, customKey)
+      .catch(() => null);
+    if (status?.exists) {
+      set({
+        syncing: false,
+        pendingPairCode: code,
+        syncOpen: true,
+        lastSyncError: null,
+      });
+      return false;
+    }
+
+    const updates: Record<string, string> = {
+      sync_code: code,
+      sync_mode: "v1",
+      sync_auth_key: "",
+      sync_enc_key: "",
+      sync_last_at: "0",
+      sync_last_seq: "0",
+    };
     if (customUrl !== undefined) updates.sync_supabase_url = customUrl.trim();
     if (customKey !== undefined) updates.sync_supabase_key = customKey.trim();
 
@@ -398,7 +518,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     queuedBroadcast = false;
     queuedForceFull = false;
     syncRealtime.disconnect();
-    await api.updateSettingsBatch({ sync_code: "", sync_last_at: "0" });
+    await api.updateSettingsBatch({
+      sync_code: "",
+      sync_mode: "v1",
+      sync_auth_key: "",
+      sync_enc_key: "",
+      sync_last_at: "0",
+      sync_last_seq: "0",
+    });
     const settings = await api.getSettings();
     set({
       settings,

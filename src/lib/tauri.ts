@@ -6,8 +6,6 @@ import type {
   MediaDetails,
   MediaSegments,
   MediaType,
-  PrimeWireCatalog,
-  PrimeWireDetails,
   SearchResponse,
   SeasonDetails,
   StreamSource,
@@ -22,6 +20,12 @@ export interface ProxyStats {
   cachedSegments: number;
   cachedBytes: number;
   maxBytes: number;
+}
+
+export interface VaultStatus {
+  exists: boolean;
+  lockedUntil: number;
+  kdfIters: number;
 }
 
 export interface UpdateCheckResult {
@@ -114,6 +118,43 @@ export const api = {
   syncNow: (forceFull = false) =>
     invoke<SyncResult | null>("sync_now", { forceFull }),
 
+  syncCheckVaultStatus: (
+    syncCode: string,
+    customUrl?: string,
+    customKey?: string
+  ) =>
+    invoke<VaultStatus>("sync_check_vault_status", {
+      syncCode,
+      customUrl: customUrl?.trim() || null,
+      customKey: customKey?.trim() || null,
+    }),
+
+  syncCreateEncrypted: (
+    syncCode: string,
+    pin: string,
+    customUrl?: string,
+    customKey?: string
+  ) =>
+    invoke<SyncResult>("sync_create_encrypted", {
+      syncCode,
+      pin,
+      customUrl: customUrl?.trim() || null,
+      customKey: customKey?.trim() || null,
+    }),
+
+  syncJoinEncrypted: (
+    syncCode: string,
+    pin: string,
+    customUrl?: string,
+    customKey?: string
+  ) =>
+    invoke<SyncResult>("sync_join_encrypted", {
+      syncCode,
+      pin,
+      customUrl: customUrl?.trim() || null,
+      customKey: customKey?.trim() || null,
+    }),
+
   tmdbGetHomeFeed: () => invoke<HomeFeed>("tmdb_get_home_feed"),
 
   tmdbSearch: (params: {
@@ -157,11 +198,6 @@ export const api = {
     season?: number;
     episode?: number;
   }) => invoke<MediaSegments>("get_media_segments", params),
-
-  primewireGetCatalog: () => invoke<PrimeWireCatalog>("primewire_get_catalog"),
-
-  primewireGetDetails: (sId: number, mediaType: MediaType) =>
-    invoke<PrimeWireDetails>("primewire_get_details", { sId, mediaType }),
 
   setPipMode: (enabled: boolean, aspectRatio?: number) =>
     invoke<void>("set_pip_mode", { enabled, aspectRatio }),

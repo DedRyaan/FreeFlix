@@ -1,4 +1,4 @@
-import { Film, Search, SlidersHorizontal, Tv, X } from "lucide-react";
+import { ArrowUpRight, Film, Search, Tv, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isTouchPhoneViewport } from "../lib/androidBridge";
 import { api } from "../lib/tauri";
@@ -7,7 +7,7 @@ import type { Genre, MediaItem, MediaType } from "../types/media";
 import { MediaCard } from "./MediaCard";
 
 export function SearchModal() {
-  const { searchOpen, setSearchOpen, catalogVersion } = useAppStore();
+  const { searchOpen, setSearchOpen, catalogVersion, homeFeed } = useAppStore();
   const [query, setQuery] = useState("");
   const [mediaFilter, setMediaFilter] = useState<"all" | MediaType>("all");
   const [yearFilter, setYearFilter] = useState<string>("");
@@ -53,7 +53,7 @@ export function SearchModal() {
     }
   }, [searchOpen, mediaFilter, catalogVersion]);
 
-  // Debounced (250ms) live search or genre/year discovery
+  // Debounced (220ms) live search or genre/year discovery
   useEffect(() => {
     if (!searchOpen) return;
     const trimmed = query.trim();
@@ -99,7 +99,7 @@ export function SearchModal() {
       } finally {
         setLoading(false);
       }
-    }, 250);
+    }, 220);
 
     return () => clearTimeout(timer);
   }, [query, mediaFilter, yearFilter, genreFilter, searchOpen, catalogVersion]);
@@ -111,135 +111,204 @@ export function SearchModal() {
 
   if (!searchOpen) return null;
 
+  const hasActiveQuery = Boolean(query.trim() || genreFilter || yearFilter);
+  const trendingSuggestions = (homeFeed?.trending ?? []).slice(0, 12);
+  const quickGenres = genres.slice(0, 8);
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xl flex flex-col"
+      className="fixed inset-0 z-50 bg-[#0B0B0B]/[0.97] backdrop-blur-2xl flex flex-col pt-safe"
       onClick={() => setSearchOpen(false)}
     >
       <div
-        className="w-full max-w-6xl mx-auto mt-3 sm:mt-10 px-3 sm:px-6 flex flex-col max-h-[92vh] sm:max-h-[86vh]"
+        className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6 sm:pt-12 flex flex-col flex-1 min-h-0"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Search Input Bar */}
-        <div className="bg-[#14141A] border border-white/15 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-3">
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <Search className="w-5 h-5 text-red-500 shrink-0" />
+        {/* Minimal editorial bottom-hairline search bar */}
+        <div className="shrink-0 space-y-4">
+          <div className="flex items-center gap-3 sm:gap-4 pb-3 border-b border-[var(--ff-border-strong)] focus-within:border-[var(--ff-accent)] transition-colors">
+            <Search className="w-5 h-5 sm:w-6 sm:h-6 text-[var(--ff-accent)] shrink-0" />
             <input
               ref={inputRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search movies, TV shows, or filter by genre and year..."
-              className="w-full bg-transparent text-white placeholder-zinc-500 text-base sm:text-lg focus:outline-none"
+              placeholder="Search films, series..."
+              className="w-full min-w-0 bg-transparent text-[#FFFFFF] placeholder-[#737373] text-xl sm:text-3xl font-medium tracking-[-0.02em] focus:outline-none"
             />
             {query && (
               <button
-                onClick={() => setQuery("")}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                className="text-xs font-medium text-[#A3A3A3] hover:text-[#FFFFFF] px-2 py-1 rounded cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                Clear
               </button>
             )}
             <button
+              type="button"
               onClick={() => setSearchOpen(false)}
               aria-label="Close Search"
-              className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-zinc-300 flex items-center gap-1 shrink-0 cursor-pointer"
+              className="p-2 rounded-lg text-[#A3A3A3] hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/[0.07] transition-colors shrink-0 cursor-pointer flex items-center gap-1.5"
             >
               {isTouchUi ? (
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               ) : (
-                <span>ESC</span>
+                <>
+                  <kbd className="text-[11px] font-mono">ESC</kbd>
+                  <X className="w-4 h-4" />
+                </>
               )}
             </button>
           </div>
 
-          {/* Filter pills */}
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/8 text-xs">
-            <span className="flex items-center gap-1.5 text-zinc-400 mr-1">
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Filters:
-            </span>
+          {/* Clean underline filter strip */}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-5">
+              {(["all", "movie", "tv"] as const).map((t) => {
+                const active = mediaFilter === t;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setMediaFilter(t)}
+                    className={`relative pb-1.5 flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
+                      active
+                        ? "text-[#FFFFFF]"
+                        : "text-[#737373] hover:text-[#A3A3A3]"
+                    }`}
+                  >
+                    {t === "movie" && <Film className="w-3.5 h-3.5" />}
+                    {t === "tv" && <Tv className="w-3.5 h-3.5" />}
+                    <span>
+                      {t === "all" ? "All" : t === "movie" ? "Films" : "Series"}
+                    </span>
+                    {active && (
+                      <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[var(--ff-accent)]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-            {(["all", "movie", "tv"] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => setMediaFilter(t)}
-                className={`flex items-center gap-1 px-3 py-1 rounded-full font-medium transition-colors cursor-pointer ${
-                  mediaFilter === t
-                    ? "bg-red-600 text-white"
-                    : "bg-white/8 text-zinc-300 hover:bg-white/14"
-                }`}
+            <div className="flex items-center gap-2.5">
+              <select
+                value={genreFilter}
+                onChange={(e) =>
+                  setGenreFilter(e.target.value ? Number(e.target.value) : "")
+                }
+                className="px-2.5 py-1.5 rounded-md bg-[#141414] border border-[var(--ff-border)] text-[#D4D4D4] text-xs focus:outline-none focus:border-[var(--ff-accent)]"
               >
-                {t === "movie" && <Film className="w-3 h-3" />}
-                {t === "tv" && <Tv className="w-3 h-3" />}
-                <span>{t === "all" ? "All" : t === "movie" ? "Movies" : "TV Shows"}</span>
-              </button>
-            ))}
-
-            <select
-              value={genreFilter}
-              onChange={(e) =>
-                setGenreFilter(e.target.value ? Number(e.target.value) : "")
-              }
-              className="px-3 py-1 rounded-full bg-white/8 text-zinc-200 border border-white/10 focus:outline-none"
-            >
-              <option value="" className="bg-[#14141A]">
-                All Genres
-              </option>
-              {genres.map((g) => (
-                <option key={g.id} value={g.id} className="bg-[#14141A]">
-                  {g.name}
+                <option value="" className="bg-[#141414]">
+                  All genres
                 </option>
-              ))}
-            </select>
+                {genres.map((g) => (
+                  <option key={g.id} value={g.id} className="bg-[#141414]">
+                    {g.name}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value)}
-              className="px-3 py-1 rounded-full bg-white/8 text-zinc-200 border border-white/10 focus:outline-none"
-            >
-              <option value="" className="bg-[#14141A]">
-                Any Year
-              </option>
-              {years.map((y) => (
-                <option key={y} value={y} className="bg-[#14141A]">
-                  {y}
+              <select
+                value={yearFilter}
+                onChange={(e) => setYearFilter(e.target.value)}
+                className="px-2.5 py-1.5 rounded-md bg-[#141414] border border-[var(--ff-border)] text-[#D4D4D4] text-xs tabular-nums focus:outline-none focus:border-[var(--ff-accent)]"
+              >
+                <option value="" className="bg-[#141414]">
+                  Any year
                 </option>
-              ))}
-            </select>
+                {years.map((y) => (
+                  <option key={y} value={y} className="bg-[#141414]">
+                    {y}
+                  </option>
+                ))}
+              </select>
+
+              {hasActiveQuery && !loading && results.length > 0 && (
+                <span className="hidden sm:inline text-[#737373] tabular-nums pl-1">
+                  {results.length} {results.length === 1 ? "result" : "results"}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Results Grid */}
-        <div className="mt-5 overflow-y-auto flex-1 pr-1 pb-10">
+        {/* Scrollable Content */}
+        <div className="mt-6 overflow-y-auto flex-1 pb-12 no-scrollbar">
           {error && (
-            <div className="p-4 rounded-xl bg-red-950/50 border border-red-500/30 text-red-200 text-sm">
+            <div className="p-4 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#F5C2BA] text-sm">
               {error}
             </div>
           )}
 
           {loading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {Array.from({ length: 10 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="aspect-[2/3] rounded-xl bg-[#14141A] animate-pulse border border-white/5"
-                />
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+              {Array.from({ length: 12 }).map((_, idx) => (
+                <div key={idx} className="space-y-2 animate-pulse">
+                  <div className="aspect-[2/3] rounded-lg bg-[#141414] border border-[var(--ff-border)]" />
+                  <div className="h-3.5 w-3/4 rounded bg-[#FFFFFF]/[0.06]" />
+                </div>
               ))}
             </div>
           ) : results.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-3.5 gap-y-6 sm:gap-x-4">
               {results.map((item) => (
-                <MediaCard key={`${item.mediaType}-${item.id}`} item={item} fullWidth />
+                <MediaCard
+                  key={`${item.mediaType}-${item.id}`}
+                  item={item}
+                  fullWidth
+                />
               ))}
             </div>
-          ) : query.trim() || genreFilter || yearFilter ? (
-            <div className="text-center py-20 text-zinc-400 text-sm">
-              No titles found matching your search.
+          ) : hasActiveQuery ? (
+            <div className="py-24 text-center space-y-2">
+              <p className="text-[#FFFFFF] font-medium">No matches found</p>
+              <p className="text-sm text-[#737373]">
+                Try a different title, clear a filter, or browse genres below.
+              </p>
             </div>
           ) : (
-            <div className="text-center py-20 text-zinc-500 text-sm">
-              Type a title or choose a genre/year filter to explore instantly.
+            <div className="space-y-8">
+              {quickGenres.length > 0 && (
+                <div className="space-y-3">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#737373]">
+                    Browse by genre
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {quickGenres.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setGenreFilter(g.id)}
+                        className="group flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141414] hover:bg-[#1F1F1F] border border-[var(--ff-border)] hover:border-[var(--ff-border-strong)] text-xs font-medium text-[#D4D4D4] hover:text-[#FFFFFF] transition-colors cursor-pointer"
+                      >
+                        <span>{g.name}</span>
+                        <ArrowUpRight className="w-3 h-3 text-[#737373] group-hover:text-[var(--ff-accent)] transition-colors" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {trendingSuggestions.length > 0 && (
+                <div className="space-y-3">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#737373]">
+                    Popular right now
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-3.5 gap-y-6 sm:gap-x-4">
+                    {trendingSuggestions.map((item) => (
+                      <MediaCard
+                        key={`${item.mediaType}-${item.id}`}
+                        item={item}
+                        fullWidth
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

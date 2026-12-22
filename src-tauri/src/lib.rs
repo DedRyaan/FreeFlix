@@ -1679,7 +1679,7 @@ pub fn run() {
                     .min_inner_size(1024.0, 640.0)
                     .visible(true)
                     .focused(true)
-                    .background_color(tauri::window::Color(11, 11, 15, 255))
+                    .background_color(tauri::window::Color(11, 11, 11, 255))
                     .additional_browser_args("--autoplay-policy=no-user-gesture-required")
                     .initialization_script_for_all_frames(PLAYER_BRIDGE_SCRIPT)
                     .on_navigation(|url| {
@@ -1775,7 +1775,7 @@ pub fn run() {
             {
                 let _ = adblock;
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .background_color(tauri::window::Color(11, 11, 15, 255))
+                    .background_color(tauri::window::Color(11, 11, 11, 255))
                     .initialization_script_for_all_frames(PLAYER_BRIDGE_SCRIPT)
                     .on_navigation(|url| {
                         let allowed = is_allowed_navigation(url);
@@ -1805,6 +1805,9 @@ pub fn run() {
             commands::record_watch_history,
             commands::list_watch_history,
             commands::sync_now,
+            commands::sync_check_vault_status,
+            commands::sync_create_encrypted,
+            commands::sync_join_encrypted,
             commands::tmdb_get_home_feed,
             commands::tmdb_search,
             commands::tmdb_discover,

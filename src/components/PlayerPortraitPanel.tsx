@@ -74,7 +74,7 @@ export function PlayerPortraitPanel({
   const year = mediaDetails?.releaseDate?.slice(0, 4);
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#0B0B0F] px-4 py-4 space-y-5 pb-10">
+    <div className="flex-1 overflow-y-auto bg-[#0B0B0B] px-4 py-4 space-y-5 pb-10">
       {/* Title & Metadata */}
       <div className="space-y-2.5">
         <div className="flex items-start justify-between gap-3">
@@ -82,7 +82,7 @@ export function PlayerPortraitPanel({
             <h1 className="text-lg font-extrabold text-white leading-tight">
               {playerSession.title}
             </h1>
-            <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-zinc-400">
+            <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-[#A3A3A3]">
               {year && <span>{year}</span>}
               {mediaDetails && mediaDetails.voteAverage > 0 && (
                 <span className="flex items-center gap-1 text-amber-400 font-semibold">
@@ -96,7 +96,7 @@ export function PlayerPortraitPanel({
               {mediaDetails?.genres?.slice(0, 3).map((g) => (
                 <span
                   key={g.id}
-                  className="px-2 py-0.5 rounded-full bg-white/8 text-[11px] text-zinc-300"
+                  className="px-2 py-0.5 rounded-full bg-white/8 text-[11px] text-[#D4D4D4]"
                 >
                   {g.name}
                 </span>
@@ -106,7 +106,7 @@ export function PlayerPortraitPanel({
 
           <button
             onClick={onEnterLandscape}
-            className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+            className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#E5E5E5] text-[#0B0B0B] text-xs font-bold cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5" />
             <span>Landscape</span>
@@ -117,11 +117,11 @@ export function PlayerPortraitPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={onToggleWatchlist}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/8 border border-white/10 text-xs font-semibold text-zinc-200 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/8 border border-[var(--ff-border)] text-xs font-semibold text-[#F0F0F0] cursor-pointer"
           >
             {inWatchlist ? (
               <>
-                <BookmarkCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <BookmarkCheck className="w-3.5 h-3.5 text-[#46D369]" />
                 <span>In My List</span>
               </>
             ) : (
@@ -138,8 +138,8 @@ export function PlayerPortraitPanel({
                 onClick={onToggleAutoSkip}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
                   autoSkipIntro
-                    ? "bg-red-600/20 border-red-500/40 text-red-200"
-                    : "bg-white/8 border-white/10 text-zinc-300"
+                    ? "bg-[#E50914]/18 border-[#E50914]/45 text-[#FCA5A5]"
+                    : "bg-white/8 border-[var(--ff-border)] text-[#D4D4D4]"
                 }`}
               >
                 <FastForward className="w-3.5 h-3.5" />
@@ -149,7 +149,7 @@ export function PlayerPortraitPanel({
               {prevEpisode && (
                 <button
                   onClick={() => onSelectEpisode(prevEpisode, currentEpisode)}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/8 border border-white/10 text-xs font-semibold text-zinc-200 cursor-pointer"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/8 border border-[var(--ff-border)] text-xs font-semibold text-[#F0F0F0] cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   <span>Prev Ep</span>
@@ -177,12 +177,12 @@ export function PlayerPortraitPanel({
 
       {/* Currently Playing Episode Info (Series) or Synopsis (Movie) */}
       {playerSession.mediaType === "tv" ? (
-        <div className="p-3.5 rounded-xl bg-[#14141A] border border-white/10 space-y-1.5">
+        <div className="p-3.5 rounded-xl bg-[#141414] border border-[var(--ff-border)] space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-red-400">
               Now Playing • S{playerSession.season} E{playerSession.episode}
             </span>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+            <div className="flex items-center gap-2 text-[11px] text-[#A3A3A3]">
               {currentEpisode?.airDate && <span>{currentEpisode.airDate}</span>}
               {currentEpisode?.runtime && <span>{currentEpisode.runtime}m</span>}
             </div>
@@ -193,18 +193,18 @@ export function PlayerPortraitPanel({
               `Episode ${playerSession.episode}`}
           </h2>
           {(currentEpisode?.overview || mediaDetails?.overview) && (
-            <p className="text-xs text-zinc-300 leading-relaxed">
+            <p className="text-xs text-[#D4D4D4] leading-relaxed">
               {currentEpisode?.overview || mediaDetails?.overview}
             </p>
           )}
         </div>
       ) : (
         mediaDetails?.overview && (
-          <div className="p-3.5 rounded-xl bg-[#14141A] border border-white/10 space-y-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+          <div className="p-3.5 rounded-xl bg-[#141414] border border-[var(--ff-border)] space-y-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#A3A3A3]">
               Synopsis
             </span>
-            <p className="text-xs text-zinc-300 leading-relaxed">
+            <p className="text-xs text-[#D4D4D4] leading-relaxed">
               {mediaDetails.overview}
             </p>
           </div>
@@ -220,13 +220,13 @@ export function PlayerPortraitPanel({
               <select
                 value={drawerSeason}
                 onChange={(e) => setDrawerSeason(Number(e.target.value))}
-                className="bg-[#14141A] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white outline-none"
+                className="bg-[#141414] border border-[var(--ff-border-strong)] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white outline-none"
               >
                 {seasonsList.map((s) => (
                   <option
                     key={s.seasonNumber}
                     value={s.seasonNumber}
-                    className="bg-[#14141A]"
+                    className="bg-[#141414]"
                   >
                     {s.name || `Season ${s.seasonNumber}`}
                   </option>
@@ -236,8 +236,8 @@ export function PlayerPortraitPanel({
           </div>
 
           {loadingEpisodes ? (
-            <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-400">
-              <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+            <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#A3A3A3]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#E50914]" />
               <span>Loading episodes...</span>
             </div>
           ) : (
@@ -265,11 +265,11 @@ export function PlayerPortraitPanel({
                     }
                     className={`w-full text-left flex gap-3 p-2.5 rounded-xl border transition-colors cursor-pointer ${
                       isCurrent
-                        ? "bg-red-600/18 border-red-500/50"
-                        : "bg-[#14141A] hover:bg-white/8 border-white/8"
+                        ? "bg-[#E50914]/18 border-[#E50914]/55"
+                        : "bg-[#141414] hover:bg-white/8 border-[var(--ff-border)]"
                     }`}
                   >
-                    <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                    <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-[#1F1F1F] shrink-0">
                       {still ? (
                         <img
                           src={still}
@@ -277,14 +277,14 @@ export function PlayerPortraitPanel({
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[10px] text-zinc-500">
+                        <div className="w-full h-full flex items-center justify-center text-[10px] text-[#737373]">
                           S{ep.seasonNumber}E{ep.episodeNumber}
                         </div>
                       )}
                       {pct > 0 && (
                         <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
                           <div
-                            className="h-full bg-red-600"
+                            className="h-full bg-[#E50914]"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -296,13 +296,13 @@ export function PlayerPortraitPanel({
                           {ep.episodeNumber}. {ep.name}
                         </span>
                         {ep.runtime && (
-                          <span className="text-[10px] text-zinc-400 shrink-0">
+                          <span className="text-[10px] text-[#A3A3A3] shrink-0">
                             {ep.runtime}m
                           </span>
                         )}
                       </div>
                       {ep.overview && (
-                        <p className="text-[11px] text-zinc-400 line-clamp-2 leading-snug">
+                        <p className="text-[11px] text-[#A3A3A3] line-clamp-2 leading-snug">
                           {ep.overview}
                         </p>
                       )}
@@ -319,7 +319,7 @@ export function PlayerPortraitPanel({
       {suggestedWatches.length > 0 && (
         <div className="space-y-3 pt-1">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-red-500" />
+            <Sparkles className="w-4 h-4 text-[#E50914]" />
             <h3 className="text-sm font-bold text-white">
               Suggested Watches
             </h3>
@@ -333,9 +333,9 @@ export function PlayerPortraitPanel({
                 <div
                   key={`${item.mediaType}-${item.id}`}
                   onClick={() => onPlaySuggested(item)}
-                  className="rounded-xl overflow-hidden bg-[#14141A] border border-white/8 cursor-pointer active:scale-[0.98] transition-transform"
+                  className="rounded-xl overflow-hidden bg-[#141414] border border-[var(--ff-border)] cursor-pointer active:scale-[0.98] transition-transform"
                 >
-                  <div className="relative aspect-video bg-zinc-900">
+                  <div className="relative aspect-video bg-[#1F1F1F]">
                     {img && (
                       <img
                         src={img}
@@ -344,7 +344,7 @@ export function PlayerPortraitPanel({
                       />
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent flex items-end justify-between p-2">
-                      <span className="px-1.5 py-0.5 rounded bg-black/70 text-[9px] font-bold uppercase text-zinc-200">
+                      <span className="px-1.5 py-0.5 rounded bg-black/70 text-[9px] font-bold uppercase text-[#F0F0F0]">
                         {item.mediaType === "tv" ? "Series" : "Movie"}
                       </span>
                       <span className="w-7 h-7 rounded-full bg-white text-black flex items-center justify-center shadow">
@@ -361,7 +361,7 @@ export function PlayerPortraitPanel({
                         e.stopPropagation();
                         onOpenDetails(item);
                       }}
-                      className="text-[10px] font-semibold text-zinc-400 hover:text-white shrink-0 px-1.5 py-0.5 rounded bg-white/8"
+                      className="text-[10px] font-semibold text-[#A3A3A3] hover:text-white shrink-0 px-1.5 py-0.5 rounded bg-white/8"
                     >
                       Info
                     </button>

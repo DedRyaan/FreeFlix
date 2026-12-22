@@ -54,7 +54,7 @@ export function QrScannerView({ onDetected, onCancel }: QrScannerViewProps) {
         // ignore
       }
       stopStream();
-      onDetected(code);
+      onDetected(raw);
     };
 
     const scanLoop = () => {
@@ -169,7 +169,7 @@ export function QrScannerView({ onDetected, onCancel }: QrScannerViewProps) {
           return;
         }
         detectedRef.current = true;
-        onDetected(code);
+        onDetected(result.data);
       };
       img.onerror = () => setError("Could not read that image.");
       img.src = String(reader.result || "");
@@ -181,20 +181,20 @@ export function QrScannerView({ onDetected, onCancel }: QrScannerViewProps) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-bold text-white flex items-center gap-2">
-          <Camera className="w-4 h-4 text-sky-400" />
+          <Camera className="w-4 h-4 text-[#E50914]" />
           Scan FreeFlix QR Code
         </p>
         <button
           type="button"
           onClick={onCancel}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-zinc-200 cursor-pointer"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-[#F0F0F0] cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
           <span>Back</span>
         </button>
       </div>
 
-      <div className="relative w-full aspect-square max-h-[320px] rounded-2xl overflow-hidden bg-black border border-white/15 flex items-center justify-center">
+      <div className="relative w-full aspect-square max-h-[320px] rounded-xl overflow-hidden bg-black border border-[var(--ff-border-strong)] flex items-center justify-center">
         <video
           ref={videoRef}
           playsInline
@@ -207,17 +207,17 @@ export function QrScannerView({ onDetected, onCancel }: QrScannerViewProps) {
         {!error && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="relative w-52 h-52 sm:w-56 sm:h-56">
-              <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-sky-400 rounded-tl-xl" />
-              <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-sky-400 rounded-tr-xl" />
-              <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-sky-400 rounded-bl-xl" />
-              <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-sky-400 rounded-br-xl" />
+              <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-[#E50914] rounded-tl-xl" />
+              <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-[#E50914] rounded-tr-xl" />
+              <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-[#E50914] rounded-bl-xl" />
+              <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-[#E50914] rounded-br-xl" />
             </div>
           </div>
         )}
 
         {starting && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-zinc-200 bg-black/45">
-            <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[#F0F0F0] bg-black/45">
+            <Loader2 className="w-6 h-6 animate-spin text-[#E50914]" />
             <p className="text-xs font-medium">Opening camera...</p>
           </div>
         )}
@@ -225,7 +225,7 @@ export function QrScannerView({ onDetected, onCancel }: QrScannerViewProps) {
         <canvas ref={canvasRef} className="hidden" />
       </div>
 
-      <p className="text-xs text-zinc-400 text-center">
+      <p className="text-xs text-[#A3A3A3] text-center">
         Point at the QR code shown inside <span className="text-white font-medium">Sync</span> on your other device.
       </p>
 
@@ -245,9 +245,9 @@ export function QrScannerView({ onDetected, onCancel }: QrScannerViewProps) {
       <button
         type="button"
         onClick={() => fileInputRef.current?.click()}
-        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-xs font-semibold text-zinc-100 cursor-pointer"
+        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/8 hover:bg-white/15 border border-[var(--ff-border-strong)] text-xs font-semibold text-[#FFFFFF] cursor-pointer"
       >
-        <ImagePlus className="w-4 h-4 text-sky-400" />
+        <ImagePlus className="w-4 h-4 text-[#E50914]" />
         <span>Pick QR Image / Screenshot</span>
       </button>
     </div>

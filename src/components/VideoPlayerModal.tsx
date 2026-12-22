@@ -2251,7 +2251,7 @@ export function VideoPlayerModal() {
       onMouseMove={inMiniBar ? undefined : handleContainerMouseMove}
       className={
         inMiniBar
-          ? "fixed z-45 left-2.5 right-2.5 sm:left-auto sm:right-4 sm:w-[360px] bottom-[calc(4.15rem+env(safe-area-inset-bottom,0px))] md:bottom-4 h-[74px] rounded-2xl bg-[#14141A]/96 backdrop-blur-xl border border-white/15 shadow-2xl flex flex-row items-center overflow-hidden select-none"
+          ? "fixed z-45 left-2.5 right-2.5 sm:left-auto sm:right-4 sm:w-[360px] bottom-[calc(4.15rem+env(safe-area-inset-bottom,0px))] md:bottom-4 h-[74px] rounded-2xl bg-[#141414]/96 backdrop-blur-xl border border-white/15 shadow-2xl flex flex-row items-center overflow-hidden select-none"
           : `fixed inset-0 z-50 bg-black flex flex-col select-none ${
               controlsVisible || !useNetflixHud || showPortraitCompanion
                 ? "cursor-default"
@@ -2292,7 +2292,7 @@ export function VideoPlayerModal() {
             <h2 className="text-sm sm:text-base font-bold text-white truncate drop-shadow">
               {playerSession.title}
             </h2>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-300 truncate drop-shadow">
+            <div className="flex items-center gap-2 text-[11px] text-[#D4D4D4] truncate drop-shadow">
               {playerSession.mediaType === "tv" && (
                 <span>
                   S{playerSession.season} • E{playerSession.episode}
@@ -2300,7 +2300,7 @@ export function VideoPlayerModal() {
                 </span>
               )}
               {isEmbedSource && !embedStreamStarted && activeSource && (
-                <span className="text-zinc-400">
+                <span className="text-[#A3A3A3]">
                   • {activeSource.providerName}
                   {useIspTunnel ? " (DoH)" : ""}
                 </span>
@@ -2523,7 +2523,7 @@ export function VideoPlayerModal() {
           {hudMeter.kind === "brightness" ? (
             <Sun className="w-4 h-4 text-amber-300 shrink-0" />
           ) : hudMeter.value <= 0.01 ? (
-            <VolumeX className="w-4 h-4 text-zinc-300 shrink-0" />
+            <VolumeX className="w-4 h-4 text-[#D4D4D4] shrink-0" />
           ) : hudMeter.value < 0.5 ? (
             <Volume1 className="w-4 h-4 text-white shrink-0" />
           ) : (
@@ -2573,13 +2573,13 @@ export function VideoPlayerModal() {
             <span>{formatTime(scrubPreview.previewTime)}</span>
             <span
               className={
-                scrubPreview.deltaSecs >= 0 ? "text-emerald-400" : "text-red-400"
+                scrubPreview.deltaSecs >= 0 ? "text-[#46D369]" : "text-[#F40612]"
               }
             >
               ({scrubPreview.deltaSecs >= 0 ? `+${scrubPreview.deltaSecs}s` : `${scrubPreview.deltaSecs}s`})
             </span>
             {duration > 0 && (
-              <span className="text-zinc-400 font-normal">/ {formatTime(duration)}</span>
+              <span className="text-[#A3A3A3] font-normal">/ {formatTime(duration)}</span>
             )}
           </div>
           {duration > 0 && (
@@ -2592,7 +2592,7 @@ export function VideoPlayerModal() {
               />
             </div>
           )}
-          <span className="text-[10px] text-zinc-400 font-medium">
+          <span className="text-[10px] text-[#A3A3A3] font-medium">
             Drag to scrub • Release to play
           </span>
         </div>
@@ -2645,9 +2645,9 @@ export function VideoPlayerModal() {
         suggestedWatches.length > 0 && (
           <button
             onClick={() => setPlaybackFinished(true)}
-            className="absolute bottom-20 sm:bottom-24 right-4 sm:right-8 z-30 flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black font-bold text-xs sm:text-sm shadow-2xl cursor-pointer hover:bg-zinc-200"
+            className="absolute bottom-20 sm:bottom-24 right-4 sm:right-8 z-30 flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FFFFFF] text-[#0B0B0B] font-bold text-xs sm:text-sm shadow-2xl cursor-pointer hover:bg-[#E5E5E5]"
           >
-            <Sparkles className="w-4 h-4 text-red-600" />
+            <Sparkles className="w-4 h-4 text-[#E50914]" />
             <span>Suggested Watches</span>
           </button>
         )}
@@ -2693,13 +2693,13 @@ export function VideoPlayerModal() {
         <div
           className={
             showPortraitCompanion
-              ? "fixed inset-x-3 bottom-3 z-50 max-h-[60vh] flex flex-col rounded-2xl bg-[#14141A]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden"
-              : "absolute inset-x-3 sm:inset-x-auto sm:right-4 bottom-16 sm:bottom-24 z-40 sm:w-[400px] max-h-[65vh] flex flex-col rounded-2xl bg-[#14141A]/96 backdrop-blur-xl border border-white/12 shadow-2xl overflow-hidden"
+              ? "fixed inset-x-3 bottom-3 z-50 max-h-[60vh] flex flex-col rounded-2xl bg-[#141414]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden"
+              : "absolute inset-x-3 sm:inset-x-auto sm:right-4 bottom-16 sm:bottom-24 z-40 sm:w-[400px] max-h-[65vh] flex flex-col rounded-2xl bg-[#141414]/96 backdrop-blur-xl border border-white/12 shadow-2xl overflow-hidden"
           }
         >
           <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <ListVideo className="w-4 h-4 text-red-500" />
+              <ListVideo className="w-4 h-4 text-[#E50914]" />
               <span className="text-sm font-bold text-white">Episodes</span>
             </div>
             <div className="flex items-center gap-2">
@@ -2713,7 +2713,7 @@ export function VideoPlayerModal() {
                     <option
                       key={s.seasonNumber}
                       value={s.seasonNumber}
-                      className="bg-[#14141A] text-white"
+                      className="bg-[#141414] text-white"
                     >
                       {s.name || `Season ${s.seasonNumber}`}
                     </option>
@@ -2722,7 +2722,7 @@ export function VideoPlayerModal() {
               )}
               <button
                 onClick={() => setOpenMenu(null)}
-                className="p-1 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
+                className="p-1 rounded-full hover:bg-white/10 text-[#A3A3A3] hover:text-white cursor-pointer"
                 title="Close"
               >
                 <X className="w-4 h-4" />
@@ -2732,12 +2732,12 @@ export function VideoPlayerModal() {
 
           <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
             {loadingEpisodes ? (
-              <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
-                <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+              <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#A3A3A3]">
+                <Loader2 className="w-4 h-4 animate-spin text-[#E50914]" />
                 <span>Loading episodes...</span>
               </div>
             ) : drawerEpisodes.length === 0 ? (
-              <p className="py-8 text-center text-xs text-zinc-400">
+              <p className="py-8 text-center text-xs text-[#A3A3A3]">
                 No episodes found for Season {drawerSeason}.
               </p>
             ) : (
@@ -2784,11 +2784,11 @@ export function VideoPlayerModal() {
                     }}
                     className={`w-full text-left flex gap-3 p-2 rounded-xl border transition-colors cursor-pointer ${
                       isCurrent
-                        ? "bg-red-600/20 border-red-500/50"
+                        ? "bg-[#E50914]/18 border-[#E50914]/55"
                         : "bg-white/4 hover:bg-white/10 border-white/6"
                     }`}
                   >
-                    <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                    <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-[#1F1F1F] shrink-0">
                       {still ? (
                         <img
                           src={still}
@@ -2796,14 +2796,14 @@ export function VideoPlayerModal() {
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[10px] text-zinc-500">
+                        <div className="w-full h-full flex items-center justify-center text-[10px] text-[#737373]">
                           S{ep.seasonNumber}E{ep.episodeNumber}
                         </div>
                       )}
                       {progPct > 0 && (
                         <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
                           <div
-                            className="h-full bg-red-600"
+                            className="h-full bg-[#E50914]"
                             style={{ width: `${progPct}%` }}
                           />
                         </div>
@@ -2815,15 +2815,15 @@ export function VideoPlayerModal() {
                           {ep.episodeNumber}. {ep.name}
                         </span>
                         {isCurrent && (
-                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-[#E50914] text-[9px] font-bold uppercase text-white shrink-0">
                             Playing
                           </span>
                         )}
                         {!isCurrent && prog?.completed && (
-                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <Check className="w-3.5 h-3.5 text-[#46D369] shrink-0" />
                         )}
                       </div>
-                      <p className="text-[11px] text-zinc-400 line-clamp-2 leading-snug">
+                      <p className="text-[11px] text-[#A3A3A3] line-clamp-2 leading-snug">
                         {ep.overview || "No synopsis available."}
                       </p>
                     </div>
@@ -2851,9 +2851,9 @@ export function VideoPlayerModal() {
       {(resolvingStream || (!isEmbedSource && buffering) || (isEmbedSource && !embedUrl)) &&
         !streamError && (
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20 gap-3">
-          <Loader2 className={`${inMiniBar ? "w-6 h-6" : "w-12 h-12"} text-red-600 animate-spin`} />
+          <Loader2 className={`${inMiniBar ? "w-6 h-6" : "w-12 h-12"} text-[#E50914] animate-spin`} />
           {!inMiniBar && (
-            <span className="text-xs font-medium text-zinc-300 bg-black/70 px-3 py-1 rounded-full">
+            <span className="text-xs font-medium text-[#D4D4D4] bg-black/70 px-3 py-1 rounded-full">
               {resolvingStream
                 ? "Checking all providers for best available stream..."
                 : "Loading stream..."}
@@ -2865,13 +2865,13 @@ export function VideoPlayerModal() {
       {/* Error State */}
       {streamError && !inMiniBar && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/85 z-30 p-6">
-          <div className="max-w-md bg-[#14141A] border border-red-500/30 rounded-2xl p-6 text-center space-y-4">
-            <AlertTriangle className="w-10 h-10 text-red-500 mx-auto" />
+          <div className="max-w-md bg-[#141414] border border-[#E50914]/35 rounded-2xl p-6 text-center space-y-4">
+            <AlertTriangle className="w-10 h-10 text-[#E50914] mx-auto" />
             <h3 className="text-lg font-bold text-white">Playback Error</h3>
-            <p className="text-sm text-zinc-400">{streamError}</p>
+            <p className="text-sm text-[#A3A3A3]">{streamError}</p>
             <button
               onClick={handleExit}
-              className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-semibold cursor-pointer"
+              className="px-5 py-2 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-white text-sm font-semibold cursor-pointer"
             >
               Back to Browse
             </button>
@@ -2888,14 +2888,14 @@ export function VideoPlayerModal() {
 
       {/* Slow Stream Quick-Switch Pill */}
       {!isPipMode && !inMiniBar && slowStreamHint && !playing && activeSourceIndex + 1 < resolvedSources.length && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2 rounded-full bg-[#14141A]/95 border border-white/15 backdrop-blur-xl shadow-2xl">
-          <span className="text-xs text-zinc-300">Buffering or slow server?</span>
+        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2 rounded-full bg-[#141414]/95 border border-white/15 backdrop-blur-xl shadow-2xl">
+          <span className="text-xs text-[#D4D4D4]">Buffering or slow server?</span>
           <button
             onClick={() => {
               setSlowStreamHint(false);
               triggerFailover();
             }}
-            className="px-3 py-1 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer transition-colors"
+            className="px-3 py-1 rounded-full bg-[#E50914] hover:bg-[#F40612] text-white text-xs font-bold cursor-pointer transition-colors"
           >
             Switch to {resolvedSources[activeSourceIndex + 1].providerName} (
             {resolvedSources[activeSourceIndex + 1].latencyMs}ms)
@@ -2905,8 +2905,8 @@ export function VideoPlayerModal() {
 
       {/* Skipped Intro + Undo Toast */}
       {!isPipMode && !inMiniBar && introToast && (
-        <div className="absolute bottom-24 right-8 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#14141A]/95 border border-white/15 backdrop-blur-xl shadow-2xl">
-          <span className="text-xs font-semibold text-zinc-200">
+        <div className="absolute bottom-24 right-8 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#141414]/95 border border-white/15 backdrop-blur-xl shadow-2xl">
+          <span className="text-xs font-semibold text-[#F0F0F0]">
             Skipped Intro → {formatTime(introToast.targetPos)}
             {introSourceLabel !== "Default" ? ` (${introSourceLabel})` : ""}
           </span>
@@ -2924,7 +2924,7 @@ export function VideoPlayerModal() {
       {!isPipMode && !inMiniBar && showManualSkipIntro && introWindow && !introToast && (
         <button
           onClick={() => performSkipIntro(introWindow.end)}
-          className="absolute bottom-16 sm:bottom-24 right-3 sm:right-8 z-30 flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-white text-black font-bold text-xs sm:text-sm hover:bg-zinc-200 shadow-2xl transition-transform hover:scale-105 cursor-pointer"
+          className="absolute bottom-16 sm:bottom-24 right-3 sm:right-8 z-30 flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-[#FFFFFF] text-[#0B0B0B] font-bold text-xs sm:text-sm hover:bg-[#E5E5E5] shadow-2xl transition-transform hover:scale-105 cursor-pointer"
         >
           <span>Skip Intro</span>
           <FastForward className="w-4 h-4 fill-black" />
@@ -2948,7 +2948,7 @@ export function VideoPlayerModal() {
               resumePositionSecs: 0,
             });
           }}
-          className="absolute bottom-16 sm:bottom-24 right-3 sm:right-8 z-30 flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm shadow-2xl transition-transform hover:scale-105 cursor-pointer"
+          className="absolute bottom-16 sm:bottom-24 right-3 sm:right-8 z-30 flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-white font-bold text-xs sm:text-sm shadow-2xl transition-transform hover:scale-105 cursor-pointer"
         >
           <SkipForward className="w-4 h-4 fill-white" />
           <span>Skip Credits • Next Episode</span>
@@ -2957,8 +2957,8 @@ export function VideoPlayerModal() {
 
       {/* Auto-Next Episode Countdown Overlay */}
       {!isPipMode && !inMiniBar && countdownSecs !== null && nextEpisodeInfo && (
-        <div className="absolute bottom-16 sm:bottom-28 right-3 sm:right-8 z-30 w-72 sm:w-80 bg-[#14141A]/95 backdrop-blur-xl border border-white/15 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3">
-          <p className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <div className="absolute bottom-16 sm:bottom-28 right-3 sm:right-8 z-30 w-72 sm:w-80 bg-[#141414]/95 backdrop-blur-xl border border-white/15 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#A3A3A3]">
             Next Episode in {countdownSecs}s
           </p>
           <p className="text-sm font-bold text-white truncate">
@@ -2968,7 +2968,7 @@ export function VideoPlayerModal() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setCountdownSecs(0)}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-white text-black font-bold text-xs hover:bg-zinc-200 cursor-pointer"
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#FFFFFF] text-[#0B0B0B] font-bold text-xs hover:bg-[#E5E5E5] cursor-pointer"
             >
               <SkipForward className="w-3.5 h-3.5 fill-black" />
               Play Now
@@ -2978,7 +2978,7 @@ export function VideoPlayerModal() {
                 setCountdownSecs(null);
                 setCountdownCancelled(true);
               }}
-              className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/18 text-zinc-200 text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/18 text-[#F0F0F0] text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
@@ -3000,7 +3000,7 @@ export function VideoPlayerModal() {
               data-tauri-drag-region
               className="flex items-center gap-1.5 min-w-0 flex-1 pointer-events-none"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E50914] shrink-0" />
               <span className="text-[11px] font-semibold text-white/95 truncate drop-shadow">
                 {playerSession.mediaType === "tv"
                   ? `S${playerSession.season} E${playerSession.episode} • ${playerSession.title}`
@@ -3012,7 +3012,7 @@ export function VideoPlayerModal() {
               {showManualSkipIntro && introWindow && (
                 <button
                   onClick={() => performSkipIntro(introWindow.end)}
-                  className="px-2 py-0.5 rounded-full bg-white text-black text-[10px] font-bold hover:bg-zinc-200 cursor-pointer flex items-center gap-1"
+                  className="px-2 py-0.5 rounded-full bg-[#FFFFFF] text-[#0B0B0B] text-[10px] font-bold hover:bg-[#E5E5E5] cursor-pointer flex items-center gap-1"
                   title="Skip Intro"
                 >
                   <FastForward className="w-2.5 h-2.5 fill-black" />
@@ -3035,7 +3035,7 @@ export function VideoPlayerModal() {
                       resumePositionSecs: 0,
                     });
                   }}
-                  className="p-1.5 rounded-full bg-black/55 hover:bg-red-600 text-white/90 hover:text-white transition-colors cursor-pointer"
+                  className="p-1.5 rounded-full bg-black/55 hover:bg-[#E50914] text-white/90 hover:text-white transition-colors cursor-pointer"
                   title={`Next: S${nextEpisodeInfo.season} E${nextEpisodeInfo.episode}`}
                 >
                   <SkipForward className="w-3 h-3 fill-current" />
@@ -3050,7 +3050,7 @@ export function VideoPlayerModal() {
               </button>
               <button
                 onClick={handleExit}
-                className="p-1.5 rounded-full bg-black/55 hover:bg-red-600 text-white/90 hover:text-white transition-colors cursor-pointer"
+                className="p-1.5 rounded-full bg-black/55 hover:bg-[#E50914] text-white/90 hover:text-white transition-colors cursor-pointer"
                 title="Close Player & Restore App"
               >
                 <X className="w-3 h-3" />
@@ -3060,13 +3060,13 @@ export function VideoPlayerModal() {
 
           {/* Compact PiP Up-Next Pill */}
           {countdownSecs !== null && nextEpisodeInfo && (
-            <div className="absolute bottom-12 right-2.5 z-30 flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#14141A]/95 border border-white/15 backdrop-blur-md shadow-xl">
-              <span className="text-[10px] font-semibold text-zinc-200">
+            <div className="absolute bottom-12 right-2.5 z-30 flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#141414]/95 border border-white/15 backdrop-blur-md shadow-xl">
+              <span className="text-[10px] font-semibold text-[#F0F0F0]">
                 Next S{nextEpisodeInfo.season}E{nextEpisodeInfo.episode} ({countdownSecs}s)
               </span>
               <button
                 onClick={() => setCountdownSecs(0)}
-                className="px-2 py-0.5 rounded-full bg-white text-black text-[10px] font-bold hover:bg-zinc-200 cursor-pointer"
+                className="px-2 py-0.5 rounded-full bg-[#FFFFFF] text-[#0B0B0B] text-[10px] font-bold hover:bg-[#E5E5E5] cursor-pointer"
               >
                 Play
               </button>
@@ -3075,7 +3075,7 @@ export function VideoPlayerModal() {
                   setCountdownSecs(null);
                   setCountdownCancelled(true);
                 }}
-                className="p-0.5 text-zinc-400 hover:text-white cursor-pointer"
+                className="p-0.5 text-[#A3A3A3] hover:text-white cursor-pointer"
                 title="Cancel Auto-Next"
               >
                 <X className="w-3 h-3" />
@@ -3092,14 +3092,14 @@ export function VideoPlayerModal() {
             <div className="pointer-events-auto flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/80 backdrop-blur-md border border-white/15 shadow-2xl">
               <button
                 onClick={() => seekBy(-10)}
-                className="p-1.5 rounded-full hover:bg-white/15 text-zinc-200 cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-white/15 text-[#F0F0F0] cursor-pointer"
                 title="Rewind 10s"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={togglePlay}
-                className="w-7 h-7 rounded-full bg-white text-black hover:bg-zinc-200 flex items-center justify-center cursor-pointer"
+                className="w-7 h-7 rounded-full bg-[#FFFFFF] text-[#0B0B0B] hover:bg-[#E5E5E5] flex items-center justify-center cursor-pointer"
                 title={playing ? "Pause (Space)" : "Play (Space)"}
               >
                 {playing ? (
@@ -3110,18 +3110,18 @@ export function VideoPlayerModal() {
               </button>
               <button
                 onClick={() => seekBy(10)}
-                className="p-1.5 rounded-full hover:bg-white/15 text-zinc-200 cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-white/15 text-[#F0F0F0] cursor-pointer"
                 title="Forward 10s"
               >
                 <RotateCw className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={toggleMute}
-                className="p-1.5 rounded-full hover:bg-white/15 text-zinc-200 cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-white/15 text-[#F0F0F0] cursor-pointer"
                 title={muted ? "Unmute (M)" : "Mute (M)"}
               >
                 {muted ? (
-                  <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                  <VolumeX className="w-3.5 h-3.5 text-[#F40612]" />
                 ) : (
                   <Volume2 className="w-3.5 h-3.5" />
                 )}
@@ -3133,13 +3133,13 @@ export function VideoPlayerModal() {
                   const next = cycle[(idx + 1) % cycle.length];
                   changeSpeed(next);
                 }}
-                className="px-1.5 py-0.5 rounded-full hover:bg-white/15 text-[10px] font-bold text-zinc-200 cursor-pointer tabular-nums"
+                className="px-1.5 py-0.5 rounded-full hover:bg-white/15 text-[10px] font-bold text-[#F0F0F0] cursor-pointer tabular-nums"
                 title="Cycle Playback Speed"
               >
                 {playbackRate}x
               </button>
               {duration > 0 && (
-                <span className="px-1.5 text-[10px] font-mono text-zinc-300 tabular-nums">
+                <span className="px-1.5 text-[10px] font-mono text-[#D4D4D4] tabular-nums">
                   {formatTime(currentTime)}/{formatTime(duration)}
                 </span>
               )}
@@ -3252,7 +3252,7 @@ export function VideoPlayerModal() {
                 )}
               </button>
 
-              <span className="text-[11px] sm:text-xs font-mono text-zinc-300 ml-1 sm:ml-2 truncate tabular-nums">
+              <span className="text-[11px] sm:text-xs font-mono text-[#D4D4D4] ml-1 sm:ml-2 truncate tabular-nums">
                 {formatTime(currentTime)} / {formatTime(duration)}
               </span>
             </div>
@@ -3268,7 +3268,7 @@ export function VideoPlayerModal() {
                   }}
                   aria-label="Episodes"
                   className={`w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer ${
-                    openMenu === "episodes" ? "text-red-400 bg-white/10" : "text-zinc-200"
+                    openMenu === "episodes" ? "text-[#F40612] bg-white/10" : "text-[#F0F0F0]"
                   }`}
                   title="Seasons & Episodes"
                 >
@@ -3284,7 +3284,7 @@ export function VideoPlayerModal() {
                   }
                   aria-label="Player Settings"
                   className={`w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer ${
-                    openMenu === "settings" ? "text-white bg-white/10" : "text-zinc-200"
+                    openMenu === "settings" ? "text-white bg-white/10" : "text-[#F0F0F0]"
                   }`}
                   title="Settings (Playback, Server & Captions)"
                 >
@@ -3294,8 +3294,8 @@ export function VideoPlayerModal() {
                   <div
                     className={
                       showPortraitCompanion
-                        ? "fixed inset-x-3 bottom-3 z-50 max-h-[62vh] flex flex-col rounded-2xl bg-[#14141A]/98 backdrop-blur-xl border border-white/15 p-3 shadow-2xl"
-                        : "absolute bottom-11 right-0 w-72 max-w-[calc(100vw-2rem)] max-h-[70vh] flex flex-col rounded-xl bg-[#14141A]/95 backdrop-blur-xl border border-white/12 p-2.5 shadow-2xl z-40"
+                        ? "fixed inset-x-3 bottom-3 z-50 max-h-[62vh] flex flex-col rounded-2xl bg-[#141414]/98 backdrop-blur-xl border border-white/15 p-3 shadow-2xl"
+                        : "absolute bottom-11 right-0 w-72 max-w-[calc(100vw-2rem)] max-h-[70vh] flex flex-col rounded-xl bg-[#141414]/95 backdrop-blur-xl border border-white/12 p-2.5 shadow-2xl z-40"
                     }
                   >
                     {/* Settings Section Tabs */}
@@ -3313,7 +3313,7 @@ export function VideoPlayerModal() {
                           className={`py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                             settingsTab === tab.id
                               ? "bg-white text-black shadow"
-                              : "text-zinc-300 hover:text-white"
+                              : "text-[#D4D4D4] hover:text-white"
                           }`}
                         >
                           {tab.label}
@@ -3326,7 +3326,7 @@ export function VideoPlayerModal() {
                         <>
                           {/* Playback Speed Pills */}
                           <div>
-                            <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                               Playback Speed
                             </p>
                             <div className="grid grid-cols-3 gap-1">
@@ -3337,7 +3337,7 @@ export function VideoPlayerModal() {
                                   className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer tabular-nums ${
                                     playbackRate === rate
                                       ? "bg-[#E50914] text-white"
-                                      : "bg-white/8 text-zinc-300 hover:bg-white/15"
+                                      : "bg-white/8 text-[#D4D4D4] hover:bg-white/15"
                                   }`}
                                 >
                                   {rate}x
@@ -3349,7 +3349,7 @@ export function VideoPlayerModal() {
                           {/* Quality */}
                           {activeQualities.length > 0 ? (
                             <div>
-                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                                 Video Quality
                               </p>
                               <div className="max-h-36 overflow-y-auto space-y-1">
@@ -3366,7 +3366,7 @@ export function VideoPlayerModal() {
                                   className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
                                     selectedQuality === -1
                                       ? "bg-[#E50914] text-white font-semibold"
-                                      : "text-zinc-300 hover:bg-white/10"
+                                      : "text-[#D4D4D4] hover:bg-white/10"
                                   }`}
                                 >
                                   Auto (Best)
@@ -3386,7 +3386,7 @@ export function VideoPlayerModal() {
                                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
                                       selectedQuality === q.index
                                         ? "bg-[#E50914] text-white font-semibold"
-                                        : "text-zinc-300 hover:bg-white/10"
+                                        : "text-[#D4D4D4] hover:bg-white/10"
                                     }`}
                                   >
                                     {q.label}
@@ -3396,7 +3396,7 @@ export function VideoPlayerModal() {
                             </div>
                           ) : isEmbedSource ? (
                             <div className="space-y-1.5">
-                              <p className="px-1 text-[11px] text-zinc-400 leading-snug">
+                              <p className="px-1 text-[11px] text-[#A3A3A3] leading-snug">
                                 {activeSource?.providerName || "This source"} exposes quality options inside Host UI.
                               </p>
                               <button
@@ -3404,20 +3404,20 @@ export function VideoPlayerModal() {
                                   setOpenMenu(null);
                                   setCleanEmbedHud(false);
                                 }}
-                                className="w-full py-1.5 px-2.5 rounded-lg bg-[#E50914] hover:bg-red-500 text-xs font-semibold text-white cursor-pointer"
+                                className="w-full py-1.5 px-2.5 rounded-lg bg-[#E50914] hover:bg-[#E50914] text-xs font-semibold text-white cursor-pointer"
                               >
                                 Open {activeSource?.providerName || "Source"} Native UI
                               </button>
                             </div>
                           ) : (
-                            <p className="px-1 text-[11px] text-zinc-400">
+                            <p className="px-1 text-[11px] text-[#A3A3A3]">
                               Stream quality: {activeSource?.quality || "Auto"}
                             </p>
                           )}
 
                           {/* Screen Fit */}
                           <div className="pt-2 border-t border-white/10">
-                            <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                               Screen Fit
                             </p>
                             <div className="grid grid-cols-2 gap-1">
@@ -3431,7 +3431,7 @@ export function VideoPlayerModal() {
                                   className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                                     videoFit === fitMode
                                       ? "bg-white text-black"
-                                      : "bg-white/8 text-zinc-300 hover:bg-white/15"
+                                      : "bg-white/8 text-[#D4D4D4] hover:bg-white/15"
                                   }`}
                                 >
                                   {fitMode === "contain" ? "Fit" : "Zoom Fill"}
@@ -3445,7 +3445,7 @@ export function VideoPlayerModal() {
                             <div className="pt-2 border-t border-white/10 space-y-1.5">
                               {playerSession.mediaType === "tv" && (
                                 <div className="flex items-center justify-between gap-2 px-1">
-                                  <span className="text-[11px] font-semibold text-zinc-300">
+                                  <span className="text-[11px] font-semibold text-[#D4D4D4]">
                                     Auto Skip Intro
                                   </span>
                                   <button
@@ -3459,7 +3459,7 @@ export function VideoPlayerModal() {
                                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                                       autoSkipIntro
                                         ? "bg-[#E50914] text-white"
-                                        : "bg-white/10 text-zinc-300 hover:bg-white/18"
+                                        : "bg-white/10 text-[#D4D4D4] hover:bg-white/18"
                                     }`}
                                   >
                                     {autoSkipIntro ? "ON" : "OFF"}
@@ -3486,7 +3486,7 @@ export function VideoPlayerModal() {
                                   className="w-full py-1.5 px-2.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-semibold text-white flex items-center justify-between cursor-pointer"
                                 >
                                   <span>Next Episode</span>
-                                  <span className="text-[11px] text-zinc-400 font-mono">
+                                  <span className="text-[11px] text-[#A3A3A3] font-mono">
                                     S{nextEpisodeInfo.season}E{nextEpisodeInfo.episode}
                                   </span>
                                 </button>
@@ -3497,7 +3497,7 @@ export function VideoPlayerModal() {
                                   className="w-full py-1.5 px-2.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-semibold text-white flex items-center justify-between cursor-pointer"
                                 >
                                   <span>Float Over Apps (PiP)</span>
-                                  <PictureInPicture2 className="w-3.5 h-3.5 text-zinc-400" />
+                                  <PictureInPicture2 className="w-3.5 h-3.5 text-[#A3A3A3]" />
                                 </button>
                               )}
                             </div>
@@ -3508,11 +3508,11 @@ export function VideoPlayerModal() {
                       {settingsTab === "server" && (
                         <>
                           <div className="flex items-center justify-between px-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                               Stream Servers ({resolvedSources.length})
                             </span>
                             {useIspTunnel && (
-                              <span className="text-[10px] font-semibold text-emerald-400">
+                              <span className="text-[10px] font-semibold text-[#46D369]">
                                 DoH 1.1.1.1 ON
                               </span>
                             )}
@@ -3533,13 +3533,13 @@ export function VideoPlayerModal() {
                                 className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer ${
                                   idx === activeSourceIndex
                                     ? "bg-[#E50914] text-white font-semibold"
-                                    : "text-zinc-300 hover:bg-white/10"
+                                    : "text-[#D4D4D4] hover:bg-white/10"
                                 }`}
                               >
                                 <span className="flex items-center gap-1.5 truncate">
                                   <span>{src.providerName}</span>
                                   {idx === 0 && (
-                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-bold uppercase">
+                                    <span className="px-1.5 py-0.5 rounded bg-[#46D369]/20 text-[#86EFAC] text-[9px] font-bold uppercase">
                                       Best
                                     </span>
                                   )}
@@ -3556,7 +3556,7 @@ export function VideoPlayerModal() {
                             <div className="pt-2 border-t border-white/10 space-y-2">
                               {activeSource?.tunnelUrl && (
                                 <div className="flex items-center justify-between gap-2 px-1">
-                                  <span className="text-[11px] font-semibold text-zinc-300">
+                                  <span className="text-[11px] font-semibold text-[#D4D4D4]">
                                     Bypass ISP (DoH 1.1.1.1)
                                   </span>
                                   <button
@@ -3573,8 +3573,8 @@ export function VideoPlayerModal() {
                                     }}
                                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                                       useIspTunnel
-                                        ? "bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
-                                        : "bg-white/10 text-zinc-300 hover:bg-white/18"
+                                        ? "bg-[#46D369]/18 text-[#BBF7D0] border border-[#46D369]/40"
+                                        : "bg-white/10 text-[#D4D4D4] hover:bg-white/18"
                                     }`}
                                   >
                                     {useIspTunnel ? "ON" : "OFF"}
@@ -3582,7 +3582,7 @@ export function VideoPlayerModal() {
                                 </div>
                               )}
                               <div className="space-y-1 px-1">
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                                   Player Overlay
                                 </p>
                                 <div className="grid grid-cols-2 gap-1">
@@ -3594,7 +3594,7 @@ export function VideoPlayerModal() {
                                     className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                                       cleanEmbedHud
                                         ? "bg-white text-black"
-                                        : "bg-white/8 text-zinc-300 hover:bg-white/15"
+                                        : "bg-white/8 text-[#D4D4D4] hover:bg-white/15"
                                     }`}
                                   >
                                     FreeFlix HUD
@@ -3607,7 +3607,7 @@ export function VideoPlayerModal() {
                                     className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                                       !cleanEmbedHud
                                         ? "bg-white text-black"
-                                        : "bg-white/8 text-zinc-300 hover:bg-white/15"
+                                        : "bg-white/8 text-[#D4D4D4] hover:bg-white/15"
                                     }`}
                                   >
                                     Host UI
@@ -3623,7 +3623,7 @@ export function VideoPlayerModal() {
                         <>
                           {activeSubtitles.length > 0 && (
                             <div>
-                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                                 Subtitle Tracks
                               </p>
                               <div className="max-h-36 overflow-y-auto space-y-1">
@@ -3645,7 +3645,7 @@ export function VideoPlayerModal() {
                                   className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
                                     selectedSubtitle === -1
                                       ? "bg-[#E50914] text-white font-semibold"
-                                      : "text-zinc-300 hover:bg-white/10"
+                                      : "text-[#D4D4D4] hover:bg-white/10"
                                   }`}
                                 >
                                   Off
@@ -3671,7 +3671,7 @@ export function VideoPlayerModal() {
                                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
                                       selectedSubtitle === t.index
                                         ? "bg-[#E50914] text-white font-semibold"
-                                        : "text-zinc-300 hover:bg-white/10"
+                                        : "text-[#D4D4D4] hover:bg-white/10"
                                     }`}
                                   >
                                     {t.label}
@@ -3684,7 +3684,7 @@ export function VideoPlayerModal() {
 
                           {activeAudioTracks.length > 0 && (
                             <div>
-                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                                 Audio Track
                               </p>
                               <div className="max-h-28 overflow-y-auto space-y-1">
@@ -3703,7 +3703,7 @@ export function VideoPlayerModal() {
                                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
                                       selectedAudio === t.index
                                         ? "bg-[#E50914] text-white font-semibold"
-                                        : "text-zinc-300 hover:bg-white/10"
+                                        : "text-[#D4D4D4] hover:bg-white/10"
                                     }`}
                                   >
                                     {t.label}
@@ -3716,7 +3716,7 @@ export function VideoPlayerModal() {
 
                           {supportsLanguageParam && (
                             <div>
-                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              <p className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-[#A3A3A3]">
                                 Preferred Language ({activeSource?.providerName})
                               </p>
                               <div className="max-h-32 overflow-y-auto grid grid-cols-2 gap-1">
@@ -3727,7 +3727,7 @@ export function VideoPlayerModal() {
                                     className={`text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between cursor-pointer ${
                                       embedLang === opt.code
                                         ? "bg-[#E50914] text-white font-semibold"
-                                        : "bg-white/5 text-zinc-300 hover:bg-white/12"
+                                        : "bg-white/5 text-[#D4D4D4] hover:bg-white/12"
                                     }`}
                                   >
                                     <span className="truncate">{opt.label}</span>
@@ -3743,7 +3743,7 @@ export function VideoPlayerModal() {
                           {!isEmbedSource && (
                             <div className="pt-2 border-t border-white/10 space-y-2">
                               <div className="flex items-center justify-between text-xs px-1">
-                                <span className="text-zinc-400">Size</span>
+                                <span className="text-[#A3A3A3]">Size</span>
                                 <div className="flex gap-1">
                                   {(["sm", "md", "lg"] as const).map((sz) => (
                                     <button
@@ -3752,7 +3752,7 @@ export function VideoPlayerModal() {
                                       className={`px-2 py-0.5 rounded text-[11px] uppercase cursor-pointer ${
                                         subtitleSize === sz
                                           ? "bg-white text-black font-bold"
-                                          : "bg-white/10 text-zinc-300"
+                                          : "bg-white/10 text-[#D4D4D4]"
                                       }`}
                                     >
                                       {sz}
@@ -3761,7 +3761,7 @@ export function VideoPlayerModal() {
                                 </div>
                               </div>
                               <div className="flex items-center justify-between text-xs px-1">
-                                <span className="text-zinc-400">
+                                <span className="text-[#A3A3A3]">
                                   Delay ({subtitleDelay > 0 ? `+${subtitleDelay}` : subtitleDelay}s)
                                 </span>
                                 <div className="flex gap-1">
@@ -3769,7 +3769,7 @@ export function VideoPlayerModal() {
                                     onClick={() =>
                                       setSubtitleDelay((d) => Number((d - 0.5).toFixed(1)))
                                     }
-                                    className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                                    className="px-2 py-0.5 rounded bg-white/10 text-[#F0F0F0] cursor-pointer"
                                   >
                                     -0.5s
                                   </button>
@@ -3777,7 +3777,7 @@ export function VideoPlayerModal() {
                                     onClick={() =>
                                       setSubtitleDelay((d) => Number((d + 0.5).toFixed(1)))
                                     }
-                                    className="px-2 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                                    className="px-2 py-0.5 rounded bg-white/10 text-[#F0F0F0] cursor-pointer"
                                   >
                                     +0.5s
                                   </button>
@@ -3788,7 +3788,7 @@ export function VideoPlayerModal() {
 
                           {isEmbedSource && activeSubtitles.length === 0 && (
                             <div className="space-y-2">
-                              <p className="px-1 text-[11px] text-zinc-400 leading-snug">
+                              <p className="px-1 text-[11px] text-[#A3A3A3] leading-snug">
                                 {supportsLanguageParam
                                   ? "For per-track cues or custom styling, open the source player controls."
                                   : `${activeSource?.providerName || "This source"} manages captions inside its native player bar.`}
@@ -3815,7 +3815,7 @@ export function VideoPlayerModal() {
               {!isMobileShell && (
                 <button
                   onClick={togglePiP}
-                  className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                  className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#F0F0F0] cursor-pointer"
                   title="Picture in Picture (Alt+Shift+Z)"
                 >
                   <PictureInPicture2 className="w-4 h-4" />
@@ -3825,7 +3825,7 @@ export function VideoPlayerModal() {
               {/* Fullscreen */}
               <button
                 onClick={toggleFullscreen}
-                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+                className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#F0F0F0] cursor-pointer"
                 title={
                   showPortraitCompanion
                     ? "Landscape Fullscreen"
@@ -3857,7 +3857,7 @@ export function VideoPlayerModal() {
             <p className="text-xs font-bold text-white truncate">
               {playerSession.title}
             </p>
-            <p className="text-[11px] text-zinc-400 truncate">
+            <p className="text-[11px] text-[#A3A3A3] truncate">
               {playerSession.mediaType === "tv"
                 ? `S${playerSession.season} • E${playerSession.episode}${
                     playerSession.episodeTitle ? ` — ${playerSession.episodeTitle}` : ""
@@ -3881,7 +3881,7 @@ export function VideoPlayerModal() {
             <button
               onClick={handleExit}
               aria-label="Close Mini-Player"
-              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-300 cursor-pointer"
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#D4D4D4] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

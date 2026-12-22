@@ -35,10 +35,15 @@ export function generateMemorableSyncCode(): string {
   return `${w1}-${w2}-${w3}-${num}`;
 }
 
-/** Accepts either a plain sync code or a `freeflix://sync?code=...` deep link. */
-export function extractSyncCode(raw: string): string {
+export interface ParsedSyncLink {
+  code: string;
+  isEncryptedHint: boolean;
+}
+
+/** Parses a plain sync code or a `freeflix://sync?code=...&v=2` deep link (PIN is never included in links/QR). */
+export function extractSyncInfo(raw: string): ParsedSyncLink {
   const trimmed = raw.trim().replace(/^["']|["']$/g, "");
-  if (!trimmed) return "";
+  if (!trimmed) return { code: "", isEncryptedHint: false };
   if (/^freeflix:\/\//i.test(trimmed) || trimmed.includes("code=")) {
     try {
       const normalized = trimmed.startsWith("freeflix://")
@@ -46,23 +51,47 @@ export function extractSyncCode(raw: string): string {
         : `freeflix://sync?${trimmed.replace(/^\?/, "")}`;
       const u = new URL(normalized);
       const param = u.searchParams.get("code");
-      if (param) return param.trim();
+      const version = u.searchParams.get("v");
+      if (param) {
+        return {
+          code: param.trim(),
+          isEncryptedHint: version === "2",
+        };
+      }
     } catch {
       const match = trimmed.match(/[?&]code=([^&#]+)/i);
+      const vMatch = trimmed.match(/[?&]v=([^&#]+)/i);
       if (match) {
         try {
-          return decodeURIComponent(match[1]).trim();
+          return {
+            code: decodeURIComponent(match[1]).trim(),
+            isEncryptedHint: vMatch?.[1] === "2",
+          };
         } catch {
-          return match[1].trim();
+          return {
+            code: match[1].trim(),
+            isEncryptedHint: vMatch?.[1] === "2",
+          };
         }
       }
     }
   }
-  return trimmed;
+  return { code: trimmed, isEncryptedHint: false };
 }
 
-export function buildSyncDeepLink(code: string): string {
-  return `freeflix://sync?code=${encodeURIComponent(code.trim())}`;
+/** Accepts either a plain sync code or a `freeflix://sync?code=...` deep link. */
+export function extractSyncCode(raw: string): string {
+  return extractSyncInfo(raw).code;
+}
+
+/** Builds a safe pairing deep link (never embeds the owner PIN). */
+export function buildSyncDeepLink(code: string, encrypted = true): string {
+  const base = `freeflix://sync?code=${encodeURIComponent(code.trim())}`;
+  return encrypted ? `${base}&v=2` : base;
+}
+
+export function isValidOwnerPin(pin: string): boolean {
+  return /^\d{4,12}$/.test(pin.trim());
 }
 
 export function formatRelativeSyncTime(unixSecs: number): string {

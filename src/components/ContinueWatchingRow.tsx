@@ -17,13 +17,13 @@ export function ContinueWatchingRow() {
   return (
     <section className="relative space-y-3">
       <div className="max-w-[1680px] mx-auto px-4 md:px-10">
-        <h2 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-white">
+        <h2 className="text-[15px] sm:text-base md:text-lg font-semibold tracking-[-0.015em] text-[#FFFFFF]">
           Continue Watching
         </h2>
       </div>
 
       <div
-        className="flex gap-3 sm:gap-4 overflow-x-auto scroll-smooth px-4 md:px-10 py-2 no-scrollbar"
+        className="flex gap-3.5 sm:gap-4 overflow-x-auto scroll-smooth px-4 md:px-10 py-1 no-scrollbar"
         style={{ scrollbarWidth: "none" }}
       >
         {continueWatching.map((entry) => {
@@ -55,89 +55,96 @@ export function ContinueWatchingRow() {
                   resumePositionSecs: entry.positionSecs,
                 })
               }
-              className="group relative flex-shrink-0 w-[260px] sm:w-[300px] aspect-video rounded-xl overflow-hidden bg-[#14141A] border border-white/8 cursor-pointer transition-all duration-300 hover:scale-[1.03] hover:border-white/25 hover:shadow-2xl"
+              className="group flex-shrink-0 w-[248px] sm:w-[292px] flex flex-col gap-2 cursor-pointer select-none"
             >
-              {thumb ? (
-                <img
-                  src={thumb}
-                  alt={entry.title || "Continue Watching"}
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-              ) : (
-                <div className="w-full h-full bg-zinc-900" />
-              )}
+              {/* Thumbnail */}
+              <div className="relative aspect-video w-full rounded-lg overflow-hidden bg-[#141414] border border-[var(--ff-border)] group-hover:border-[var(--ff-border-strong)] transition-colors">
+                {thumb ? (
+                  <img
+                    src={thumb}
+                    alt={entry.title || "Continue Watching"}
+                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-[#141414]" />
+                )}
 
-              <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/35 to-black/20" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B0B]/55 via-transparent to-[#0B0B0B]/35" />
 
-              {/* Open expanded details / episodes view */}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openDetails(entry.tmdbId, entry.mediaType);
-                }}
-                title={
-                  entry.mediaType === "tv"
-                    ? "Show Details & Episodes"
-                    : "More Info"
-                }
-                aria-label="More Info"
-                className="absolute top-2.5 right-11 w-7 h-7 rounded-full bg-black/75 hover:bg-white text-zinc-100 hover:text-black border border-white/20 flex items-center justify-center opacity-85 group-hover:opacity-100 transition-all duration-200 cursor-pointer shadow-lg"
-              >
-                <Info className="w-3.5 h-3.5" />
-              </button>
+                {/* Non-overlapping top-right corner actions */}
+                <div className="absolute top-2 right-2 flex items-center gap-1.5 z-10">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openDetails(entry.tmdbId, entry.mediaType);
+                    }}
+                    title={
+                      entry.mediaType === "tv"
+                        ? "Details & Episodes"
+                        : "Details"
+                    }
+                    aria-label="Details"
+                    className={`w-7 h-7 rounded-md bg-[#0B0B0B]/75 hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#0B0B0B] border border-[var(--ff-border-strong)] flex items-center justify-center transition-colors cursor-pointer ${
+                      isTouchUi ? "opacity-90" : "opacity-0 group-hover:opacity-100"
+                    }`}
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeContinueWatching(entry.tmdbId, entry.mediaType);
+                    }}
+                    title="Remove"
+                    aria-label="Remove"
+                    className={`w-7 h-7 rounded-md bg-[#0B0B0B]/75 hover:bg-[#EF4444] text-[#FFFFFF] border border-[var(--ff-border-strong)] flex items-center justify-center transition-colors cursor-pointer ${
+                      isTouchUi ? "opacity-90" : "opacity-0 group-hover:opacity-100"
+                    }`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
-              {/* Remove from row */}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  removeContinueWatching(entry.tmdbId, entry.mediaType);
-                }}
-                title="Remove from Continue Watching"
-                className={`absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 hover:bg-red-600 text-zinc-200 hover:text-white transition-all duration-200 cursor-pointer ${
-                  isTouchUi ? "opacity-90" : "opacity-85 md:opacity-0 md:group-hover:opacity-100"
-                }`}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                {/* Hover play indicator */}
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <div className="w-10 h-10 rounded-full bg-[#0B0B0B]/65 backdrop-blur-sm border border-[#FFFFFF]/30 flex items-center justify-center opacity-0 group-hover:opacity-100 group-hover:bg-[var(--ff-accent)] group-hover:border-[var(--ff-accent)] transition-all duration-200">
+                    <Play className="w-4 h-4 text-[#FFFFFF] fill-[#FFFFFF] ml-0.5" />
+                  </div>
+                </div>
 
-              {/* Center resume play icon */}
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-11 h-11 rounded-full bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center group-hover:bg-red-600 group-hover:border-red-500 group-hover:scale-110 transition-all duration-200">
-                  <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                {/* Crisp copper progress bar */}
+                <div className="absolute bottom-0 inset-x-0 h-[3px] bg-[#FFFFFF]/20">
+                  <div
+                    className="h-full bg-[var(--ff-accent)] transition-all"
+                    style={{ width: `${pct}%` }}
+                  />
                 </div>
               </div>
 
-              <div className="absolute bottom-3 left-3 right-3 space-y-1">
+              {/* Clean metadata row below thumbnail (no text over faces) */}
+              <div className="min-w-0 px-0.5 space-y-0.5">
                 <div className="flex items-center justify-between gap-2">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       openDetails(entry.tmdbId, entry.mediaType);
                     }}
-                    className="text-sm font-bold text-white truncate hover:underline text-left"
+                    className="text-[13px] font-medium text-[#FFFFFF] truncate hover:text-[var(--ff-accent)] transition-colors text-left cursor-pointer"
                   >
-                    {entry.title || `TMDB #${entry.tmdbId}`}
+                    {entry.title || `Title #${entry.tmdbId}`}
                   </button>
                   {remainingMins !== null && (
-                    <span className="text-[11px] text-zinc-300 shrink-0">
+                    <span className="text-[11px] text-[#737373] tabular-nums shrink-0">
                       {remainingMins}m left
                     </span>
                   )}
                 </div>
                 {entry.mediaType === "tv" && (
-                  <p className="text-xs text-zinc-300 truncate">
+                  <p className="text-[11px] text-[#A3A3A3] truncate tabular-nums">
                     S{entry.season} E{entry.episode}
-                    {entry.episodeTitle ? ` • ${entry.episodeTitle}` : ""}
+                    {entry.episodeTitle ? ` · ${entry.episodeTitle}` : ""}
                   </p>
                 )}
-              </div>
-
-              {/* Progress bar */}
-              <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
-                <div
-                  className="h-full bg-red-600 transition-all"
-                  style={{ width: `${pct}%` }}
-                />
               </div>
             </div>
           );

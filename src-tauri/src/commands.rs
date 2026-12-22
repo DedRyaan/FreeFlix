@@ -10,7 +10,7 @@ use crate::error::{AppError, AppResult};
 use crate::intro::MediaSegments;
 use crate::primewire::{PrimeWireCatalog, PrimeWireDetails};
 use crate::stream::StreamSource;
-use crate::sync::SyncResult;
+use crate::sync::{SyncResult, VaultStatus};
 use crate::tmdb::{Genre, HomeFeed, MediaDetails, SearchResponse, SeasonDetails};
 use crate::AppState;
 
@@ -42,6 +42,20 @@ pub async fn get_settings(state: State<'_, AppState>) -> AppResult<HashMap<Strin
     let mut map = tokio::task::spawn_blocking(move || db.get_all_settings())
         .await
         .map_err(|e| crate::error::AppError::Internal(e.to_string()))??;
+    // Never expose derived sync secrets to the WebView frontend.
+    let has_v2_keys = map
+        .remove("sync_auth_key")
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+        && map
+            .remove("sync_enc_key")
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+    let is_v2 = map.get("sync_mode").map(|s| s == "v2").unwrap_or(false) && has_v2_keys;
+    map.insert(
+        "sync_encrypted".into(),
+        if is_v2 { "true".into() } else { "false".into() },
+    );
     map.insert(
         "has_builtin_tmdb_key".into(),
         if crate::tmdb::TmdbClient::has_builtin_key() {
@@ -278,6 +292,57 @@ pub async fn sync_now(
     force_full: Option<bool>,
 ) -> AppResult<Option<SyncResult>> {
     state.sync.sync_now(force_full.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn sync_check_vault_status(
+    state: State<'_, AppState>,
+    sync_code: String,
+    custom_url: Option<String>,
+    custom_key: Option<String>,
+) -> AppResult<VaultStatus> {
+    state
+        .sync
+        .check_vault_status(&sync_code, custom_url.as_deref(), custom_key.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn sync_create_encrypted(
+    state: State<'_, AppState>,
+    sync_code: String,
+    pin: String,
+    custom_url: Option<String>,
+    custom_key: Option<String>,
+) -> AppResult<SyncResult> {
+    state
+        .sync
+        .create_encrypted_vault(
+            &sync_code,
+            &pin,
+            custom_url.as_deref(),
+            custom_key.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn sync_join_encrypted(
+    state: State<'_, AppState>,
+    sync_code: String,
+    pin: String,
+    custom_url: Option<String>,
+    custom_key: Option<String>,
+) -> AppResult<SyncResult> {
+    state
+        .sync
+        .join_encrypted_vault(
+            &sync_code,
+            &pin,
+            custom_url.as_deref(),
+            custom_key.as_deref(),
+        )
+        .await
 }
 
 // ---- TMDB ----

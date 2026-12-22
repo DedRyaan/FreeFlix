@@ -8,7 +8,6 @@ import { DetailsModal } from "./components/DetailsModal";
 import { HeroBillboard } from "./components/HeroBillboard";
 import { MediaRow } from "./components/MediaRow";
 import { Navbar } from "./components/Navbar";
-import { PrimeWireView } from "./components/PrimeWireView";
 import { SearchModal } from "./components/SearchModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { HeroSkeleton, RowSkeleton } from "./components/Skeletons";
@@ -324,18 +323,18 @@ export default function App() {
     <div
       className={
         isPipMode
-          ? "h-screen overflow-hidden bg-black text-zinc-100"
-          : "min-h-screen bg-[#0B0B0F] text-zinc-100"
+          ? "h-screen overflow-hidden bg-black text-[#FFFFFF]"
+          : "min-h-screen bg-[#0B0B0B] text-[#FFFFFF]"
       }
     >
       <Navbar />
 
       {activeTab === "home" && (
-        <main className="pb-28 md:pb-20 space-y-8 md:space-y-10">
+        <main className="pb-28 md:pb-20 space-y-8 md:space-y-11">
           {homeLoading && !homeFeed ? (
             <>
               <HeroSkeleton />
-              <div className="space-y-10 -mt-12 relative z-20">
+              <div className="space-y-10 pt-2 relative z-20">
                 <RowSkeleton />
                 <RowSkeleton />
                 <RowSkeleton />
@@ -343,26 +342,26 @@ export default function App() {
             </>
           ) : homeError ? (
             <div className="pt-32 px-6 max-w-xl mx-auto text-center space-y-5">
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-red-600/15 border border-red-500/30 flex items-center justify-center">
-                <KeyRound className="w-8 h-8 text-red-500" />
+              <div className="w-14 h-14 mx-auto rounded-xl bg-[var(--ff-accent-soft)] border border-[var(--ff-accent)]/30 flex items-center justify-center">
+                <KeyRound className="w-7 h-7 text-[var(--ff-accent)]" />
               </div>
-              <h2 className="text-2xl font-bold text-white">
+              <h2 className="text-2xl font-semibold tracking-tight text-[#FFFFFF]">
                 Connect TMDB to Load Catalog
               </h2>
-              <p className="text-sm text-zinc-400 leading-relaxed">
+              <p className="text-sm text-[#A3A3A3] leading-relaxed">
                 {homeError}
               </p>
               <div className="flex items-center justify-center gap-3">
                 <button
                   onClick={() => setSettingsOpen(true)}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-sm transition-colors cursor-pointer"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#FFFFFF] hover:bg-[#E5E5E5] text-[#0B0B0B] font-semibold text-sm transition-colors cursor-pointer"
                 >
                   <Settings className="w-4 h-4" />
                   <span>Open Settings</span>
                 </button>
                 <button
                   onClick={() => refreshHomeFeed()}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold text-sm transition-colors cursor-pointer"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1F1F1F] hover:bg-[#2A2A2A] border border-[var(--ff-border-strong)] text-[#FFFFFF] font-medium text-sm transition-colors cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4" />
                   <span>Retry</span>
@@ -374,8 +373,8 @@ export default function App() {
               {homeFeed?.hero && <HeroBillboard media={homeFeed.hero} />}
 
               <div
-                className={`space-y-10 relative z-20 ${
-                  homeFeed?.hero ? "-mt-10" : "pt-24"
+                className={`space-y-10 md:space-y-12 relative z-20 ${
+                  homeFeed?.hero ? "pt-4 sm:pt-2" : "pt-24"
                 }`}
               >
                 <ContinueWatchingRow />
@@ -417,7 +416,6 @@ export default function App() {
       {activeTab === "movies" && <CategoryGridView mode="movies" />}
       {activeTab === "tv" && <CategoryGridView mode="tv" />}
       {activeTab === "mylist" && <CategoryGridView mode="mylist" />}
-      {activeTab === "primewire" && <PrimeWireView />}
 
       <SearchModal />
       <DetailsModal />
@@ -425,7 +423,7 @@ export default function App() {
       <SyncModal />
       <UpdatePrompt />
       {syncNotice && (
-        <div className="fixed bottom-22 md:bottom-8 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-emerald-500 text-black text-xs font-bold shadow-2xl shadow-black/60 pointer-events-none whitespace-nowrap">
+        <div className="fixed bottom-22 md:bottom-8 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-lg bg-[#FFFFFF] text-[#0B0B0B] text-xs font-semibold shadow-2xl pointer-events-none whitespace-nowrap">
           {syncNotice}
         </div>
       )}

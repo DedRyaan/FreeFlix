@@ -186,9 +186,9 @@ class MainActivity : TauriActivity() {{
   override fun onCreate(savedInstanceState: Bundle?) {{
     super.onCreate(savedInstanceState)
 
-    window.decorView.setBackgroundColor(Color.parseColor("#0B0B0F"))
-    window.statusBarColor = Color.parseColor("#0B0B0F")
-    window.navigationBarColor = Color.parseColor("#0B0B0F")
+    window.decorView.setBackgroundColor(Color.parseColor("#0B0B0B"))
+    window.statusBarColor = Color.parseColor("#0B0B0B")
+    window.navigationBarColor = Color.parseColor("#0B0B0B")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
       window.attributes = window.attributes.apply {{
         layoutInDisplayCutoutMode =
@@ -679,8 +679,8 @@ class MainActivity : TauriActivity() {{
         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
       controller.hide(WindowInsetsCompat.Type.systemBars())
     }} else {{
-      window.statusBarColor = Color.parseColor("#0B0B0F")
-      window.navigationBarColor = Color.parseColor("#0B0B0F")
+      window.statusBarColor = Color.parseColor("#0B0B0B")
+      window.navigationBarColor = Color.parseColor("#0B0B0B")
       controller.show(WindowInsetsCompat.Type.systemBars())
     }}
     findViewById<View>(android.R.id.content)?.let {{ contentRoot ->

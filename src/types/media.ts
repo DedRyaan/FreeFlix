@@ -170,37 +170,6 @@ export interface MediaSegments {
   source: string;
 }
 
-export interface PrimeWireItem {
-  sId: number;
-  mediaType: MediaType;
-  title: string;
-  year: string | null;
-  slug: string;
-  posterUrl: string | null;
-}
-
-export interface PrimeWireServer {
-  name: string;
-  quality: string | null;
-}
-
-export interface PrimeWireDetails {
-  sId: number;
-  mediaType: MediaType;
-  title: string;
-  description: string;
-  releaseDate: string | null;
-  backdropUrl: string | null;
-  posterUrl: string | null;
-  servers: PrimeWireServer[];
-  embedUrl: string;
-}
-
-export interface PrimeWireCatalog {
-  movies: PrimeWireItem[];
-  tvShows: PrimeWireItem[];
-}
-
 export interface AppSettings {
   tmdb_api_key: string;
   primewire_domain?: string;
@@ -222,8 +191,11 @@ export interface AppSettings {
   has_builtin_tmdb_key?: string;
   update_manifest_url?: string;
   sync_code?: string;
+  sync_mode?: string;
+  sync_encrypted?: string;
   sync_supabase_url?: string;
   sync_supabase_key?: string;
   sync_last_at?: string;
+  sync_last_seq?: string;
   [key: string]: string | undefined;
 }

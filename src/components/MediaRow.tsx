@@ -23,7 +23,7 @@ export function MediaRow({ title, items }: MediaRowProps) {
   return (
     <section className="relative group/row space-y-3">
       <div className="max-w-[1680px] mx-auto px-4 md:px-10 flex items-center justify-between">
-        <h2 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-white">
+        <h2 className="text-[15px] sm:text-base md:text-lg font-semibold tracking-[-0.015em] text-[#FFFFFF]">
           {title}
         </h2>
       </div>
@@ -32,14 +32,14 @@ export function MediaRow({ title, items }: MediaRowProps) {
         <button
           onClick={() => scroll("left")}
           aria-label={`Scroll ${title} left`}
-          className="hidden md:flex items-center justify-center absolute left-2 top-1/2 -translate-y-1/2 z-30 w-10 h-20 rounded-xl bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/10 text-white opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer"
+          className="hidden md:flex items-center justify-center absolute left-2 top-[38%] -translate-y-1/2 z-30 w-9 h-16 rounded-lg bg-[#0B0B0B]/85 hover:bg-[#1F1F1F] backdrop-blur-md border border-[var(--ff-border-strong)] text-[#FFFFFF] opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer"
         >
-          <ChevronLeft className="w-6 h-6" />
+          <ChevronLeft className="w-5 h-5" />
         </button>
 
         <div
           ref={scrollerRef}
-          className="flex gap-3 sm:gap-3.5 overflow-x-auto scroll-smooth px-4 md:px-10 py-2.5 sm:py-3 no-scrollbar"
+          className="flex gap-3 sm:gap-4 overflow-x-auto scroll-smooth px-4 md:px-10 py-1 no-scrollbar"
           style={{ scrollbarWidth: "none" }}
         >
           {items.map((item) => (
@@ -50,9 +50,9 @@ export function MediaRow({ title, items }: MediaRowProps) {
         <button
           onClick={() => scroll("right")}
           aria-label={`Scroll ${title} right`}
-          className="hidden md:flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 z-30 w-10 h-20 rounded-xl bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/10 text-white opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer"
+          className="hidden md:flex items-center justify-center absolute right-2 top-[38%] -translate-y-1/2 z-30 w-9 h-16 rounded-lg bg-[#0B0B0B]/85 hover:bg-[#1F1F1F] backdrop-blur-md border border-[var(--ff-border-strong)] text-[#FFFFFF] opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 cursor-pointer"
         >
-          <ChevronRight className="w-6 h-6" />
+          <ChevronRight className="w-5 h-5" />
         </button>
       </div>
     </section>

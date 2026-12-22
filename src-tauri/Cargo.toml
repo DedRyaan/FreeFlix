@@ -1,6 +1,6 @@
 [package]
 name = "freeflix"
-version = "0.7.0"
+version = "0.8.0"
 description = "High-performance Netflix-style desktop media streaming app"
 authors = ["FreeFlix"]
 edition = "2021"
@@ -32,6 +32,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac", "simple"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
 regex = "1"
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 

@@ -31,21 +31,21 @@ export function UpdatePrompt() {
       : null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 left-3 right-3 md:left-auto md:right-6 md:w-[360px] z-[60] rounded-2xl bg-[#16161F]/95 backdrop-blur-xl border border-emerald-500/35 shadow-2xl shadow-black/60 p-4 space-y-3">
+    <div className="fixed bottom-20 md:bottom-6 left-3 right-3 md:left-auto md:right-6 md:w-[360px] z-[60] rounded-xl bg-[#141414]/96 backdrop-blur-xl border border-[var(--ff-accent)]/35 shadow-2xl shadow-black/70 p-4 space-y-3">
       <div className="flex items-start gap-3">
-        <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-          <ArrowUpCircle className="w-5 h-5 text-emerald-400" />
+        <div className="w-9 h-9 rounded-lg bg-[var(--ff-accent-soft)] border border-[var(--ff-accent)]/30 flex items-center justify-center shrink-0">
+          <ArrowUpCircle className="w-5 h-5 text-[var(--ff-accent)]" />
         </div>
         <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-sm font-bold text-white leading-tight">
+          <p className="text-sm font-semibold text-[#FFFFFF] leading-tight">
             FreeFlix v{updateInfo.version} is available
           </p>
-          <p className="text-[11px] text-zinc-400 line-clamp-2">
+          <p className="text-[11px] text-[#A3A3A3] line-clamp-2">
             {updateStatusMessage ||
               updateInfo.body ||
               (isAndroidPlatform()
-                ? "Tap Update Now to download and install the latest APK in one click."
-                : "Click Update Now to download, verify, and restart automatically.")}
+                ? "Tap Update Now to download and install the latest APK."
+                : "Click Update Now to download, verify, and restart.")}
           </p>
         </div>
         {!updateInstalling && (
@@ -53,7 +53,7 @@ export function UpdatePrompt() {
             type="button"
             onClick={dismissUpdate}
             aria-label="Dismiss update notification"
-            className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            className="p-1 rounded-lg text-[#737373] hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/[0.08] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -62,13 +62,15 @@ export function UpdatePrompt() {
 
       {pct !== null && updateInstalling && (
         <div className="space-y-1">
-          <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+          <div className="h-1 w-full rounded-full bg-[#FFFFFF]/12 overflow-hidden">
             <div
-              className="h-full bg-emerald-400 transition-all duration-150"
+              className="h-full bg-[var(--ff-accent)] transition-all duration-150"
               style={{ width: `${pct}%` }}
             />
           </div>
-          <p className="text-[10px] font-mono text-emerald-300 text-right">{pct}%</p>
+          <p className="text-[10px] font-mono text-[var(--ff-accent)] text-right tabular-nums">
+            {pct}%
+          </p>
         </div>
       )}
 
@@ -77,7 +79,7 @@ export function UpdatePrompt() {
           <button
             type="button"
             onClick={dismissUpdate}
-            className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-zinc-300 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-[#1F1F1F] hover:bg-[#2A2A2A] border border-[var(--ff-border)] text-xs font-medium text-[#A3A3A3] hover:text-[#FFFFFF] cursor-pointer"
           >
             Later
           </button>
@@ -86,7 +88,7 @@ export function UpdatePrompt() {
           type="button"
           onClick={() => installAvailableUpdate()}
           disabled={updateInstalling}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer disabled:opacity-60"
+          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FFFFFF] hover:bg-[#E5E5E5] text-[#0B0B0B] text-xs font-semibold cursor-pointer disabled:opacity-60"
         >
           <Download className="w-3.5 h-3.5" />
           <span>
