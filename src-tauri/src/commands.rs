@@ -679,7 +679,7 @@ pub async fn check_for_updates(
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let current_version = app.package_info().version.to_string();
-        let manifest_url = state
+        let base_manifest_url = state
             .db
             .get_setting("update_manifest_url")
             .ok()
@@ -689,14 +689,46 @@ pub async fn check_for_updates(
             .unwrap_or_else(|| {
                 "https://github.com/DedRyaan/FreeFlix/releases/latest/download/latest.json".into()
             });
+        // Bypass any stale CDN edge cache right after a release is published.
+        let sep = if base_manifest_url.contains('?') { '&' } else { '?' };
+        let manifest_url = format!("{base_manifest_url}{sep}t={}", chrono::Utc::now().timestamp());
 
-        let resp = state
-            .http
-            .get(&manifest_url)
+        // Try system DNS first on mobile: carriers like Airtel LTE (IPv6/CGNAT) can stall
+        // on IPv4-only DoH answers for github.com, while system DNS resolves in <1s.
+        // Fall back to the DoH client only if system DNS fails (e.g. ISP DNS blocks GitHub).
+        let sys_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            .map_err(|e| AppError::Internal(format!("Update check failed: {e}")))?;
+            .user_agent("FreeFlix-Android-Updater/1.0")
+            .build()
+            .ok();
+
+        let resp = match sys_client {
+            Some(ref c) => match c
+                .get(&manifest_url)
+                .header("Cache-Control", "no-cache")
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => state
+                    .http
+                    .get(&manifest_url)
+                    .header("Cache-Control", "no-cache")
+                    .timeout(std::time::Duration::from_secs(10))
+                    .send()
+                    .await
+                    .map_err(|e| AppError::Internal(format!("Update check failed: {e}")))?,
+            },
+            None => state
+                .http
+                .get(&manifest_url)
+                .header("Cache-Control", "no-cache")
+                .timeout(std::time::Duration::from_secs(10))
+                .send()
+                .await
+                .map_err(|e| AppError::Internal(format!("Update check failed: {e}")))?,
+        };
 
         if !resp.status().is_success() {
             return Err(AppError::Internal(format!(
@@ -718,11 +750,14 @@ pub async fn check_for_updates(
         let available = is_newer_semver(&remote_version, &current_version);
         let clean_ver = remote_version.trim_start_matches('v');
         let apk_url = if available {
-            json.get("platforms")
-                .and_then(|p| p.get("android-arm64"))
-                .and_then(|a| a.get("url"))
+            json.get("android_apk_url")
                 .and_then(|u| u.as_str())
-                .or_else(|| json.get("android_apk_url").and_then(|u| u.as_str()))
+                .or_else(|| {
+                    json.get("platforms")
+                        .and_then(|p| p.get("android-arm64"))
+                        .and_then(|a| a.get("url"))
+                        .and_then(|u| u.as_str())
+                })
                 .map(str::to_string)
                 .or_else(|| {
                     Some(format!(

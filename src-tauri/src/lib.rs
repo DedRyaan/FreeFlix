@@ -1503,6 +1503,7 @@ pub fn run() {
     let doh = DohResolver::new(true);
     let http = Client::builder()
         .dns_resolver(Arc::new(doh.clone()))
+        .connect_timeout(Duration::from_secs(6))
         .pool_max_idle_per_host(16)
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_keepalive(Duration::from_secs(60))

@@ -86,7 +86,7 @@ export default function App() {
       if (linked) {
         st.syncCloud(false, false).catch(() => {});
       }
-      if (now - st.lastUpdateCheckAt > 30 * 60_000) {
+      if (!st.updateInfo?.available && now - st.lastUpdateCheckAt > 5 * 60_000) {
         st.checkUpdates(true).catch(() => {});
       }
     };
