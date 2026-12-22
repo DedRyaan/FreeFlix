@@ -246,12 +246,23 @@ jobs:
           add_platform("darwin-aarch64", "*.app.tar.gz")
           add_platform("darwin-x86_64", "*.app.tar.gz")
 
+          android_apk_url = None
+          apk_matches = sorted(glob.glob(os.path.join("release-files", "*android*.apk")))
+          if apk_matches:
+              apk_name = os.path.basename(apk_matches[0])
+              android_apk_url = f"{base_url}/{apk_name}"
+              platforms["android-arm64"] = {
+                  "url": android_apk_url,
+              }
+
           manifest = {
               "version": version,
               "notes": f"FreeFlix {tag} cross-platform release (Windows, Linux, macOS, Android)",
               "pub_date": pub_date,
               "platforms": platforms,
           }
+          if android_apk_url:
+              manifest["android_apk_url"] = android_apk_url
           with open("release-files/latest.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, indent=2)
           print("Generated latest.json:", json.dumps(manifest, indent=2))

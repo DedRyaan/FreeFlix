@@ -1,5 +1,11 @@
 import { create } from "zustand";
-import { api } from "../lib/tauri";
+import {
+  downloadAndInstallAndroidApk,
+  isAndroidPlatform,
+} from "../lib/androidBridge";
+import { extractSyncCode } from "../lib/syncCode";
+import { syncRealtime } from "../lib/syncRealtime";
+import { api, type UpdateCheckResult } from "../lib/tauri";
 import type {
   AppSettings,
   HomeFeed,
@@ -7,6 +13,8 @@ import type {
   MediaItem,
   MediaType,
   StreamSource,
+  SyncResult,
+  WatchHistoryEntry,
   WatchProgress,
   WatchlistItem,
 } from "../types/media";
@@ -32,15 +40,43 @@ export interface PlayerSession {
   } | null;
 }
 
+let autoSyncTimer: number | null = null;
+let syncQueued = false;
+let queuedBroadcast = false;
+let queuedForceFull = false;
+
+function formatError(err: unknown): string {
+  return typeof err === "object" && err !== null && "message" in err
+    ? String((err as { message: unknown }).message)
+    : String(err);
+}
+
 interface AppState {
   activeTab: ActiveTab;
   settings: AppSettings | null;
   homeFeed: HomeFeed | null;
   homeLoading: boolean;
   homeError: string | null;
+  catalogVersion: number;
 
   continueWatching: WatchProgress[];
   watchlist: WatchlistItem[];
+  watchHistory: WatchHistoryEntry[];
+
+  syncing: boolean;
+  syncLive: boolean;
+  syncOpen: boolean;
+  syncNotice: string | null;
+  lastSyncError: string | null;
+  lastSyncResult: SyncResult | null;
+
+  updateInfo: UpdateCheckResult | null;
+  dismissedUpdateVersion: string | null;
+  updateChecking: boolean;
+  updateInstalling: boolean;
+  updateProgress: number | null;
+  updateStatusMessage: string | null;
+  lastUpdateCheckAt: number;
 
   selectedMedia: { id: number; mediaType: MediaType } | null;
   searchOpen: boolean;
@@ -61,11 +97,23 @@ interface AppState {
   closeDetails: () => void;
   setSearchOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setSyncOpen: (open: boolean) => void;
+  setSyncNotice: (msg: string | null) => void;
 
   bootstrap: () => Promise<void>;
   refreshHomeFeed: () => Promise<void>;
   refreshUserLists: () => Promise<void>;
   saveSettings: (updates: Record<string, string>) => Promise<void>;
+
+  syncCloud: (forceFull?: boolean, broadcast?: boolean) => Promise<SyncResult | null>;
+  pairWithCode: (rawCode: string, customUrl?: string, customKey?: string) => Promise<boolean>;
+  unlinkSync: () => Promise<void>;
+  scheduleAutoSync: (delayMs?: number, broadcast?: boolean) => void;
+
+  checkUpdates: (silent?: boolean) => Promise<UpdateCheckResult | null>;
+  dismissUpdate: () => void;
+  setUpdateProgress: (pct: number | null, message?: string | null) => void;
+  installAvailableUpdate: () => Promise<void>;
 
   isWatchlisted: (id: number, mediaType: MediaType) => boolean;
   toggleWatchlist: (item: {
@@ -79,7 +127,9 @@ interface AppState {
   }) => Promise<void>;
   removeContinueWatching: (tmdbId: number, mediaType: MediaType) => Promise<void>;
 
-  startPlayback: (session: Omit<PlayerSession, "resumePositionSecs"> & { resumePositionSecs?: number }) => Promise<void>;
+  startPlayback: (
+    session: Omit<PlayerSession, "resumePositionSecs"> & { resumePositionSecs?: number }
+  ) => Promise<void>;
   closePlayer: () => void;
   setActiveSourceIndex: (index: number) => void;
   setStreamResolutionResult: (sources: StreamSource[], error: string | null) => void;
@@ -92,9 +142,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   homeFeed: null,
   homeLoading: true,
   homeError: null,
+  catalogVersion: 0,
 
   continueWatching: [],
   watchlist: [],
+  watchHistory: [],
+
+  syncing: false,
+  syncLive: false,
+  syncOpen: false,
+  syncNotice: null,
+  lastSyncError: null,
+  lastSyncResult: null,
+
+  updateInfo: null,
+  dismissedUpdateVersion: null,
+  updateChecking: false,
+  updateInstalling: false,
+  updateProgress: null,
+  updateStatusMessage: null,
+  lastUpdateCheckAt: 0,
 
   selectedMedia: null,
   searchOpen: false,
@@ -115,19 +182,42 @@ export const useAppStore = create<AppState>((set, get) => ({
   closeDetails: () => set({ selectedMedia: null }),
   setSearchOpen: (open) => set({ searchOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setSyncOpen: (open) => set({ syncOpen: open }),
+  setSyncNotice: (msg) => set({ syncNotice: msg }),
 
   bootstrap: async () => {
     try {
-      const [settings, cw, wl] = await Promise.all([
+      const [settings, cw, wl, hist] = await Promise.all([
         api.getSettings(),
         api.listContinueWatching(24),
         api.listWatchlist(),
+        api.listWatchHistory(60).catch(() => [] as WatchHistoryEntry[]),
       ]);
-      set({ settings, continueWatching: cw, watchlist: wl });
+      set({ settings, continueWatching: cw, watchlist: wl, watchHistory: hist });
+      if ((settings.sync_code || "").trim().length >= 12) {
+        syncRealtime.connect({
+          syncCode: settings.sync_code || "",
+          supabaseUrl: settings.sync_supabase_url,
+          supabaseKey: settings.sync_supabase_key,
+          onRemoteHint: () => {
+            get().syncCloud(false, false).catch(() => {});
+          },
+          onReconnect: () => {
+            get().syncCloud(false, false).catch(() => {});
+          },
+          onStatusChange: (connected) => {
+            set({ syncLive: connected });
+          },
+        });
+        get().syncCloud(false, false).catch(() => {});
+      } else {
+        syncRealtime.disconnect();
+      }
     } catch (err) {
       console.error("Bootstrap error:", err);
     }
     await get().refreshHomeFeed();
+    get().checkUpdates(true).catch(() => {});
   },
 
   refreshHomeFeed: async () => {
@@ -136,21 +226,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       const feed = await api.tmdbGetHomeFeed();
       set({ homeFeed: feed, homeLoading: false, homeError: null });
     } catch (err: unknown) {
-      const msg =
-        typeof err === "object" && err !== null && "message" in err
-          ? String((err as { message: unknown }).message)
-          : String(err);
-      set({ homeLoading: false, homeError: msg });
+      set({ homeLoading: false, homeError: formatError(err) });
     }
   },
 
   refreshUserLists: async () => {
     try {
-      const [cw, wl] = await Promise.all([
+      const [cw, wl, hist] = await Promise.all([
         api.listContinueWatching(24),
         api.listWatchlist(),
+        api.listWatchHistory(60).catch(() => [] as WatchHistoryEntry[]),
       ]);
-      set({ continueWatching: cw, watchlist: wl });
+      set({ continueWatching: cw, watchlist: wl, watchHistory: hist });
     } catch (err) {
       console.error("Failed to refresh user lists:", err);
     }
@@ -159,9 +246,255 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveSettings: async (updates) => {
     await api.updateSettingsBatch(updates);
     const settings = await api.getSettings();
-    set({ settings });
-    if ("tmdb_api_key" in updates) {
+    const catalogChanged = "tmdb_api_key" in updates || "doh_enabled" in updates;
+    const syncChanged =
+      "sync_code" in updates ||
+      "sync_supabase_url" in updates ||
+      "sync_supabase_key" in updates;
+
+    set((state) => ({
+      settings,
+      catalogVersion: catalogChanged ? state.catalogVersion + 1 : state.catalogVersion,
+    }));
+
+    if (catalogChanged) {
       await get().refreshHomeFeed();
+    }
+    if (syncChanged) {
+      if ((settings.sync_code || "").trim().length >= 12) {
+        syncRealtime.connect({
+          syncCode: settings.sync_code || "",
+          supabaseUrl: settings.sync_supabase_url,
+          supabaseKey: settings.sync_supabase_key,
+          onRemoteHint: () => {
+            get().syncCloud(false, false).catch(() => {});
+          },
+          onReconnect: () => {
+            get().syncCloud(false, false).catch(() => {});
+          },
+          onStatusChange: (connected) => {
+            set({ syncLive: connected });
+          },
+        });
+        get().syncCloud(true, true).catch(() => {});
+      } else {
+        syncRealtime.disconnect();
+      }
+    }
+  },
+
+  syncCloud: async (forceFull = false, broadcast = false) => {
+    const code = (get().settings?.sync_code || "").trim();
+    if (!code || code.length < 12) return null;
+    if (get().syncing) {
+      syncQueued = true;
+      queuedBroadcast = queuedBroadcast || broadcast;
+      queuedForceFull = queuedForceFull || forceFull;
+      return null;
+    }
+
+    set({ syncing: true, lastSyncError: null });
+    try {
+      const res = await api.syncNow(forceFull);
+      const settings = await api.getSettings().catch(() => get().settings);
+      await get().refreshUserLists();
+      set({
+        syncing: false,
+        lastSyncError: null,
+        lastSyncResult: res,
+        settings,
+      });
+      if (broadcast && res) {
+        syncRealtime.notifyPeers();
+      }
+      if (syncQueued) {
+        const nextFull = queuedForceFull;
+        const nextBcast = queuedBroadcast;
+        syncQueued = false;
+        queuedForceFull = false;
+        queuedBroadcast = false;
+        get().syncCloud(nextFull, nextBcast).catch(() => {});
+      }
+      return res;
+    } catch (err: unknown) {
+      syncQueued = false;
+      queuedForceFull = false;
+      queuedBroadcast = false;
+      set({ syncing: false, lastSyncError: formatError(err) });
+      return null;
+    }
+  },
+
+  scheduleAutoSync: (delayMs = 150, broadcast = true) => {
+    const code = (get().settings?.sync_code || "").trim();
+    if (!code || code.length < 12) return;
+    if (autoSyncTimer) window.clearTimeout(autoSyncTimer);
+    autoSyncTimer = window.setTimeout(() => {
+      autoSyncTimer = null;
+      get().syncCloud(false, broadcast).catch(() => {});
+    }, delayMs);
+  },
+
+  pairWithCode: async (rawCode, customUrl, customKey) => {
+    const code = extractSyncCode(rawCode);
+    if (code.length < 12 || code.length > 128) {
+      set({
+        lastSyncError: "Enter a valid Sync Code (12–128 characters) or pairing link.",
+      });
+      return false;
+    }
+    const updates: Record<string, string> = { sync_code: code, sync_last_at: "0" };
+    if (customUrl !== undefined) updates.sync_supabase_url = customUrl.trim();
+    if (customKey !== undefined) updates.sync_supabase_key = customKey.trim();
+
+    set({ syncing: true, lastSyncError: null });
+    try {
+      await api.updateSettingsBatch(updates);
+      const settings = await api.getSettings();
+      set({ settings });
+      const res = await api.syncNow(true);
+      const refreshedSettings = await api.getSettings().catch(() => settings);
+      await get().refreshUserLists();
+      syncRealtime.connect({
+        syncCode: code,
+        supabaseUrl: refreshedSettings?.sync_supabase_url,
+        supabaseKey: refreshedSettings?.sync_supabase_key,
+        onRemoteHint: () => {
+          get().syncCloud(false, false).catch(() => {});
+        },
+        onReconnect: () => {
+          get().syncCloud(false, false).catch(() => {});
+        },
+        onStatusChange: (connected) => {
+          set({ syncLive: connected });
+        },
+      });
+      syncRealtime.notifyPeers();
+      set({
+        syncing: false,
+        lastSyncError: null,
+        lastSyncResult: res,
+        settings: refreshedSettings,
+        syncNotice: "Devices linked & synced!",
+      });
+      window.setTimeout(() => {
+        if (get().syncNotice === "Devices linked & synced!") {
+          set({ syncNotice: null });
+        }
+      }, 4000);
+      return true;
+    } catch (err: unknown) {
+      set({ syncing: false, lastSyncError: formatError(err) });
+      return false;
+    }
+  },
+
+  unlinkSync: async () => {
+    if (autoSyncTimer) {
+      window.clearTimeout(autoSyncTimer);
+      autoSyncTimer = null;
+    }
+    syncQueued = false;
+    queuedBroadcast = false;
+    queuedForceFull = false;
+    syncRealtime.disconnect();
+    await api.updateSettingsBatch({ sync_code: "", sync_last_at: "0" });
+    const settings = await api.getSettings();
+    set({
+      settings,
+      syncing: false,
+      lastSyncError: null,
+      lastSyncResult: null,
+      syncNotice: "Sync unlinked. Local watch data kept.",
+    });
+    window.setTimeout(() => {
+      if (get().syncNotice === "Sync unlinked. Local watch data kept.") {
+        set({ syncNotice: null });
+      }
+    }, 3500);
+  },
+
+  checkUpdates: async (silent = false) => {
+    if (get().updateChecking) return null;
+    set({
+      updateChecking: true,
+      updateStatusMessage: silent ? get().updateStatusMessage : null,
+      lastUpdateCheckAt: Date.now(),
+    });
+    try {
+      const res = await api.checkForUpdates();
+      set({
+        updateChecking: false,
+        updateInfo: res,
+        updateStatusMessage:
+          !res.available && !silent
+            ? `You are on the latest version (v${res.currentVersion}).`
+            : res.available
+            ? null
+            : get().updateStatusMessage,
+      });
+      return res;
+    } catch (err: unknown) {
+      set({
+        updateChecking: false,
+        updateStatusMessage: silent ? get().updateStatusMessage : formatError(err),
+        updateInfo: silent ? get().updateInfo : null,
+      });
+      return null;
+    }
+  },
+
+  dismissUpdate: () => {
+    const ver = get().updateInfo?.version ?? null;
+    set({ dismissedUpdateVersion: ver });
+  },
+
+  setUpdateProgress: (pct, message) => {
+    set((state) => ({
+      updateProgress: pct,
+      updateStatusMessage: message !== undefined ? message : state.updateStatusMessage,
+      updateInstalling: pct !== null && pct < 100 ? true : pct === 100 ? false : state.updateInstalling,
+    }));
+  },
+
+  installAvailableUpdate: async () => {
+    const info = get().updateInfo;
+    if (isAndroidPlatform()) {
+      const targetVer = info?.version ? `v${info.version.replace(/^v/, "")}` : "latest";
+      const apkUrl =
+        info?.apkUrl ||
+        (targetVer === "latest"
+          ? "https://github.com/DedRyaan/FreeFlix/releases/latest/download/FreeFlix_android_arm64.apk"
+          : `https://github.com/DedRyaan/FreeFlix/releases/download/${targetVer}/FreeFlix_android_arm64.apk`);
+      set({
+        updateInstalling: true,
+        updateProgress: 0,
+        updateStatusMessage: "Starting APK download...",
+      });
+      const ok = downloadAndInstallAndroidApk(apkUrl);
+      if (!ok) {
+        set({
+          updateInstalling: false,
+          updateProgress: null,
+          updateStatusMessage: "Could not start Android APK update download.",
+        });
+      }
+      return;
+    }
+
+    set({
+      updateInstalling: true,
+      updateProgress: 0,
+      updateStatusMessage: "Downloading and verifying signed update...",
+    });
+    try {
+      await api.installUpdate();
+    } catch (err: unknown) {
+      set({
+        updateInstalling: false,
+        updateProgress: null,
+        updateStatusMessage: formatError(err),
+      });
     }
   },
 
@@ -181,6 +514,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       try {
         await api.removeFromWatchlist(item.tmdbId, item.mediaType);
+        get().scheduleAutoSync();
       } catch {
         set({ watchlist: prev });
       }
@@ -198,6 +532,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ watchlist: [optimistic, ...prev] });
       try {
         await api.addToWatchlist(item);
+        get().scheduleAutoSync();
       } catch {
         set({ watchlist: prev });
       }
@@ -213,6 +548,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     try {
       await api.removeContinueWatching(tmdbId, mediaType);
+      get().scheduleAutoSync();
     } catch {
       set({ continueWatching: prev });
     }
@@ -243,6 +579,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         session.season,
         session.episode
       )
+      .then(() => get().scheduleAutoSync(100, true))
       .catch(() => {});
 
     set({
@@ -275,6 +612,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       api.setPipMode(false).catch(() => {});
     }
     get().refreshUserLists();
+    get().scheduleAutoSync(100, true);
   },
 
   setActiveSourceIndex: (index) => set({ activeSourceIndex: index }),

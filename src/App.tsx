@@ -12,8 +12,13 @@ import { PrimeWireView } from "./components/PrimeWireView";
 import { SearchModal } from "./components/SearchModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { HeroSkeleton, RowSkeleton } from "./components/Skeletons";
+import { SyncModal } from "./components/SyncModal";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { VideoPlayerModal } from "./components/VideoPlayerModal";
-import { exitAndroidFullscreenToBrowse } from "./lib/androidBridge";
+import {
+  consumePendingAndroidSyncCode,
+  exitAndroidFullscreenToBrowse,
+} from "./lib/androidBridge";
 import { useAppStore } from "./store/useAppStore";
 import type { MediaItem } from "./types/media";
 
@@ -29,6 +34,9 @@ export default function App() {
     watchlist,
     setSettingsOpen,
     settingsOpen,
+    syncOpen,
+    setSyncOpen,
+    syncNotice,
     searchOpen,
     setSearchOpen,
     selectedMedia,
@@ -41,8 +49,130 @@ export default function App() {
   } = useAppStore();
 
   useEffect(() => {
-    bootstrap();
+    bootstrap().then(() => {
+      const pendingCode = consumePendingAndroidSyncCode();
+      if (pendingCode) {
+        useAppStore.getState().pairWithCode(pendingCode).catch(() => {});
+      }
+    });
   }, [bootstrap]);
+
+  // Android QR deep link pairing (`freeflix://sync?code=...`)
+  useEffect(() => {
+    const onPairCode = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ code?: string }>).detail;
+      const code = detail?.code?.trim();
+      if (!code) return;
+      useAppStore.getState().pairWithCode(code).catch(() => {});
+    };
+    window.addEventListener("freeflix:pair-code", onPairCode);
+    return () => {
+      window.removeEventListener("freeflix:pair-code", onPairCode);
+    };
+  }, []);
+
+  // Keep cloud sync & update checks fresh when returning to the app,
+  // flush on hide/close, and run a gentle fallback pull every 25s while visible.
+  useEffect(() => {
+    const onVisibilityOrFocus = () => {
+      const st = useAppStore.getState();
+      const linked = (st.settings?.sync_code || "").trim().length >= 12;
+      if (document.visibilityState === "hidden") {
+        if (linked) {
+          st.syncCloud(false, true).catch(() => {});
+        }
+        return;
+      }
+      const now = Date.now();
+      if (linked) {
+        st.syncCloud(false, false).catch(() => {});
+      }
+      if (now - st.lastUpdateCheckAt > 30 * 60_000) {
+        st.checkUpdates(true).catch(() => {});
+      }
+    };
+    const onPageHide = () => {
+      const st = useAppStore.getState();
+      if ((st.settings?.sync_code || "").trim().length >= 12) {
+        st.syncCloud(false, true).catch(() => {});
+      }
+    };
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const st = useAppStore.getState();
+      if ((st.settings?.sync_code || "").trim().length >= 12 && !st.syncLive) {
+        st.syncCloud(false, false).catch(() => {});
+      }
+    }, 20_000);
+
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    window.addEventListener("focus", onVisibilityOrFocus);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.clearInterval(pollId);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, []);
+
+  // Live download progress events from desktop Tauri updater and Android APK downloader
+  useEffect(() => {
+    let unlistenProgress: (() => void) | undefined;
+    const onAndroidProgress = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ progress?: number; status?: string; message?: string }>
+      ).detail;
+      if (!detail) return;
+      const pct = typeof detail.progress === "number" ? detail.progress : null;
+      if (detail.status === "error") {
+        useAppStore.setState({
+          updateInstalling: false,
+          updateProgress: null,
+          updateStatusMessage: detail.message || "Update download failed.",
+        });
+      } else if (detail.status === "permission") {
+        useAppStore.setState({
+          updateInstalling: false,
+          updateProgress: null,
+          updateStatusMessage:
+            detail.message || "Allow 'Install unknown apps' to finish updating.",
+        });
+      } else if (detail.status === "installing" || detail.status === "done") {
+        useAppStore.setState({
+          updateInstalling: false,
+          updateProgress: 100,
+          updateStatusMessage: detail.message || "Opening Android installer...",
+        });
+      } else {
+        useAppStore.getState().setUpdateProgress(pct, detail.message);
+      }
+    };
+    window.addEventListener("freeflix:update-progress", onAndroidProgress);
+
+    listen<number>("freeflix://update-progress", (event) => {
+      const pct = typeof event.payload === "number" ? event.payload : null;
+      useAppStore
+        .getState()
+        .setUpdateProgress(
+          pct,
+          pct === 100
+            ? "Installing update and restarting..."
+            : pct !== null
+            ? `Downloading update (${pct}%)...`
+            : "Downloading update..."
+        );
+    })
+      .then((fn) => {
+        unlistenProgress = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      window.removeEventListener("freeflix:update-progress", onAndroidProgress);
+      unlistenProgress?.();
+    };
+  }, []);
 
   // Android hardware/gesture Back button integration
   useEffect(() => {
@@ -51,15 +181,16 @@ export default function App() {
         selectedMedia ||
         searchOpen ||
         settingsOpen ||
+        syncOpen ||
         activeTab !== "home"
     );
 
     const onAndroidBack = () => {
       const st = useAppStore.getState();
       if (st.playerSession && !st.isMobileMiniPlayer) {
-        if (st.selectedMedia || st.searchOpen || st.settingsOpen) {
-          // If somehow a modal is layered, dismiss modal first
+        if (st.selectedMedia || st.searchOpen || st.settingsOpen || st.syncOpen) {
           if (st.searchOpen) st.setSearchOpen(false);
+          else if (st.syncOpen) st.setSyncOpen(false);
           else if (st.settingsOpen) st.setSettingsOpen(false);
           else if (st.selectedMedia) st.closeDetails();
           return;
@@ -69,6 +200,8 @@ export default function App() {
         exitAndroidFullscreenToBrowse();
       } else if (st.searchOpen) {
         st.setSearchOpen(false);
+      } else if (st.syncOpen) {
+        st.setSyncOpen(false);
       } else if (st.settingsOpen) {
         st.setSettingsOpen(false);
       } else if (st.selectedMedia) {
@@ -88,10 +221,12 @@ export default function App() {
     selectedMedia,
     searchOpen,
     settingsOpen,
+    syncOpen,
     activeTab,
     setActiveTab,
     setSearchOpen,
     setSettingsOpen,
+    setSyncOpen,
     closeDetails,
     closePlayer,
     setIsMobileMiniPlayer,
@@ -287,6 +422,13 @@ export default function App() {
       <SearchModal />
       <DetailsModal />
       <SettingsModal />
+      <SyncModal />
+      <UpdatePrompt />
+      {syncNotice && (
+        <div className="fixed bottom-22 md:bottom-8 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-emerald-500 text-black text-xs font-bold shadow-2xl shadow-black/60 pointer-events-none whitespace-nowrap">
+          {syncNotice}
+        </div>
+      )}
       <VideoPlayerModal />
     </div>
   );

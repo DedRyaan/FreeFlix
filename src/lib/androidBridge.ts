@@ -14,6 +14,8 @@ export interface FreeFlixAndroidBridge {
   getScreenBrightness?: () => number;
   setScreenBrightness?: (level: number) => number;
   setIspBypassEnabled?: (enabled: boolean) => void;
+  downloadAndInstallApk?: (url: string) => boolean;
+  consumePendingSyncCode?: () => string;
 }
 
 declare const __FREEFLIX_ANDROID_BUILD__: boolean | undefined;
@@ -245,5 +247,38 @@ export function setAndroidIspBypassEnabled(enabled: boolean): void {
     window.FreeFlixAndroid?.setIspBypassEnabled?.(enabled);
   } catch {
     // ignore
+  }
+}
+
+export function canInstallAndroidApkInApp(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.FreeFlixAndroid?.downloadAndInstallApk === "function"
+  );
+}
+
+export function downloadAndInstallAndroidApk(url: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (window.FreeFlixAndroid?.downloadAndInstallApk) {
+      return Boolean(window.FreeFlixAndroid.downloadAndInstallApk(url));
+    }
+    if (window.FreeFlixAndroid?.openExternalUrl) {
+      window.FreeFlixAndroid.openExternalUrl(url);
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function consumePendingAndroidSyncCode(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.FreeFlixAndroid?.consumePendingSyncCode?.();
+    return val && val.trim().length > 0 ? val.trim() : null;
+  } catch {
+    return null;
   }
 }

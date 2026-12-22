@@ -11,6 +11,8 @@ import type {
   SearchResponse,
   SeasonDetails,
   StreamSource,
+  SyncResult,
+  WatchHistoryEntry,
   WatchProgress,
   WatchlistItem,
 } from "../types/media";
@@ -28,6 +30,7 @@ export interface UpdateCheckResult {
   version: string | null;
   body: string | null;
   date: string | null;
+  apkUrl: string | null;
 }
 
 export const api = {
@@ -104,6 +107,12 @@ export const api = {
       season,
       episode,
     }),
+
+  listWatchHistory: (limit = 50) =>
+    invoke<WatchHistoryEntry[]>("list_watch_history", { limit }),
+
+  syncNow: (forceFull = false) =>
+    invoke<SyncResult | null>("sync_now", { forceFull }),
 
   tmdbGetHomeFeed: () => invoke<HomeFeed>("tmdb_get_home_feed"),
 

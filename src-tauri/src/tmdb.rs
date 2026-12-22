@@ -151,21 +151,21 @@ impl TmdbClient {
 
     fn resolve_api_key(&self) -> AppResult<String> {
         if let Some(key) = self.db.get_setting("tmdb_api_key")? {
-            let trimmed = key.trim().to_string();
-            if !trimmed.is_empty() {
-                return Ok(trimmed);
+            let cleaned = clean_api_key(&key);
+            if !cleaned.is_empty() {
+                return Ok(cleaned);
             }
         }
         if let Ok(env_key) = std::env::var("TMDB_API_KEY") {
-            let trimmed = env_key.trim().to_string();
-            if !trimmed.is_empty() {
-                return Ok(trimmed);
+            let cleaned = clean_api_key(&env_key);
+            if !cleaned.is_empty() {
+                return Ok(cleaned);
             }
         }
         if let Some(builtin) = BUILTIN_TMDB_API_KEY {
-            let trimmed = builtin.trim().to_string();
-            if !trimmed.is_empty() {
-                return Ok(trimmed);
+            let cleaned = clean_api_key(builtin);
+            if !cleaned.is_empty() {
+                return Ok(cleaned);
             }
         }
         Err(AppError::MissingTmdbKey)
@@ -275,8 +275,10 @@ impl TmdbClient {
 
     async fn fetch_json(&self, path: &str, query_params: Vec<(&str, String)>) -> AppResult<Value> {
         let api_key = self.resolve_api_key()?;
+        let key_fp = api_key_fingerprint(&api_key);
         let cache_key = format!(
-            "tmdb:{}:{}",
+            "tmdb:{}:{}:{}",
+            key_fp,
             path,
             query_params
                 .iter()
@@ -290,72 +292,154 @@ impl TmdbClient {
         }
 
         let url = format!("{TMDB_BASE_URL}{path}");
-        let mut req = self.http.get(&url).timeout(Duration::from_secs(12));
-
         let is_bearer = api_key.starts_with("eyJ") || api_key.len() > 40;
-        if is_bearer {
-            req = req.bearer_auth(&api_key);
-            if !query_params.is_empty() {
-                req = req.query(&query_params);
+        let backoffs_ms = [0u64, 250, 650];
+        let mut last_err: Option<AppError> = None;
+
+        for (attempt, delay_ms) in backoffs_ms.iter().enumerate() {
+            if *delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
             }
-        } else {
-            let mut params_with_key = Vec::with_capacity(query_params.len() + 1);
-            params_with_key.push(("api_key", api_key));
-            for (k, v) in &query_params {
-                params_with_key.push((*k, v.clone()));
+            let mut req = self.http.get(&url).timeout(Duration::from_secs(12));
+            if is_bearer {
+                req = req.bearer_auth(&api_key);
+                if !query_params.is_empty() {
+                    req = req.query(&query_params);
+                }
+            } else {
+                let mut params_with_key = Vec::with_capacity(query_params.len() + 1);
+                params_with_key.push(("api_key", api_key.clone()));
+                for (k, v) in &query_params {
+                    params_with_key.push((*k, v.clone()));
+                }
+                req = req.query(&params_with_key);
             }
-            req = req.query(&params_with_key);
+
+            let resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!("TMDB {} attempt {} transport error: {}", path, attempt + 1, e);
+                    last_err = Some(AppError::from(e));
+                    continue;
+                }
+            };
+            let status = resp.status();
+            let body: Value = match resp.json().await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!("TMDB {} attempt {} body error: {}", path, attempt + 1, e);
+                    last_err = Some(AppError::from(e));
+                    continue;
+                }
+            };
+
+            if !status.is_success() {
+                let message = body
+                    .get("status_message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("TMDB request failed")
+                    .to_string();
+                let err = AppError::TmdbApi {
+                    status: status.as_u16(),
+                    message,
+                };
+                if status.is_server_error() || status.as_u16() == 429 {
+                    tracing::warn!("TMDB {} attempt {} HTTP {}: {}", path, attempt + 1, status.as_u16(), err);
+                    last_err = Some(err);
+                    continue;
+                }
+                return Err(err);
+            }
+
+            self.caches.tmdb.insert(cache_key, body.clone()).await;
+            return Ok(body);
         }
 
-        let resp = req.send().await?;
-        let status = resp.status();
-        let body: Value = resp.json().await?;
-
-        if !status.is_success() {
-            let message = body
-                .get("status_message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("TMDB request failed")
-                .to_string();
-            return Err(AppError::TmdbApi {
-                status: status.as_u16(),
-                message,
-            });
-        }
-
-        self.caches.tmdb.insert(cache_key, body.clone()).await;
-        Ok(body)
+        Err(last_err.unwrap_or_else(|| AppError::Internal(format!("TMDB request failed for {path}"))))
     }
 
     pub async fn get_home_feed(&self) -> AppResult<HomeFeed> {
         if self.resolve_api_key().is_err() {
             return self.get_cinemeta_home_feed().await;
         }
-        let (
-            trending_res,
-            popular_movies_res,
-            top_rated_tv_res,
-            action_res,
-            scifi_res,
-            comedy_res,
-            thriller_res,
-        ) = tokio::join!(
-            self.fetch_json("/trending/all/day", vec![("language", "en-US".into())]),
+        // Warm the single HTTP/2 connection with trending first so Android doesn't drop 7 parallel cold TLS handshakes
+        let trending_res = self
+            .fetch_json("/trending/all/day", vec![("language", "en-US".into())])
+            .await;
+
+        if let Err(AppError::TmdbApi { status: 401 | 403, message }) = &trending_res {
+            return Err(AppError::TmdbApi {
+                status: 401,
+                message: message.clone(),
+            });
+        }
+
+        let (popular_movies_res, top_rated_tv_res, action_res) = tokio::join!(
             self.fetch_json("/movie/popular", vec![("language", "en-US".into()), ("page", "1".into())]),
             self.fetch_json("/tv/top_rated", vec![("language", "en-US".into()), ("page", "1".into())]),
             self.fetch_json("/discover/movie", vec![("with_genres", "28".into()), ("sort_by", "popularity.desc".into())]),
+        );
+
+        let (scifi_res, comedy_res, thriller_res) = tokio::join!(
             self.fetch_json("/discover/movie", vec![("with_genres", "878".into()), ("sort_by", "popularity.desc".into())]),
             self.fetch_json("/discover/movie", vec![("with_genres", "35".into()), ("sort_by", "popularity.desc".into())]),
             self.fetch_json("/discover/movie", vec![("with_genres", "53".into()), ("sort_by", "popularity.desc".into())]),
         );
 
-        let trending = parse_media_list(&trending_res?, None);
-        let popular_movies = parse_media_list(&popular_movies_res?, Some("movie"));
-        let top_rated_tv = parse_media_list(&top_rated_tv_res?, Some("tv"));
-        let action_movies = parse_media_list(&action_res?, Some("movie"));
-        let scifi_movies = parse_media_list(&scifi_res?, Some("movie"));
-        let comedy_movies = parse_media_list(&comedy_res?, Some("movie"));
-        let thriller_movies = parse_media_list(&thriller_res?, Some("movie"));
+        let first_err = [
+            &trending_res,
+            &popular_movies_res,
+            &top_rated_tv_res,
+            &action_res,
+            &scifi_res,
+            &comedy_res,
+            &thriller_res,
+        ]
+        .into_iter()
+        .find_map(|r| r.as_ref().err())
+        .map(|e| e.to_string());
+
+        let trending = trending_res
+            .ok()
+            .map(|v| parse_media_list(&v, None))
+            .unwrap_or_default();
+        let popular_movies = popular_movies_res
+            .ok()
+            .map(|v| parse_media_list(&v, Some("movie")))
+            .unwrap_or_default();
+        let top_rated_tv = top_rated_tv_res
+            .ok()
+            .map(|v| parse_media_list(&v, Some("tv")))
+            .unwrap_or_default();
+        let action_movies = action_res
+            .ok()
+            .map(|v| parse_media_list(&v, Some("movie")))
+            .unwrap_or_default();
+        let scifi_movies = scifi_res
+            .ok()
+            .map(|v| parse_media_list(&v, Some("movie")))
+            .unwrap_or_default();
+        let comedy_movies = comedy_res
+            .ok()
+            .map(|v| parse_media_list(&v, Some("movie")))
+            .unwrap_or_default();
+        let thriller_movies = thriller_res
+            .ok()
+            .map(|v| parse_media_list(&v, Some("movie")))
+            .unwrap_or_default();
+
+        if trending.is_empty()
+            && popular_movies.is_empty()
+            && top_rated_tv.is_empty()
+            && action_movies.is_empty()
+            && scifi_movies.is_empty()
+            && comedy_movies.is_empty()
+            && thriller_movies.is_empty()
+        {
+            if let Some(msg) = first_err {
+                return Err(AppError::Internal(msg));
+            }
+        }
 
         let hero = if let Some(first) = trending.iter().find(|i| i.backdrop_path.is_some()) {
             self.get_details(first.id, &first.media_type).await.ok()
@@ -1205,4 +1289,46 @@ fn parse_media_list(json: &Value, forced_media_type: Option<&str>) -> Vec<MediaI
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub(crate) fn clean_api_key(raw: &str) -> String {
+    let mut s = raw.trim();
+    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) {
+        if s.len() >= 2 {
+            s = s[1..s.len() - 1].trim();
+        }
+    }
+    if s.len() >= 7 && s[..7].eq_ignore_ascii_case("bearer ") {
+        s = s[7..].trim();
+    }
+    s.to_string()
+}
+
+pub(crate) fn api_key_fingerprint(key: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in key.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_quotes_and_bearer_prefix_from_mobile_paste() {
+        assert_eq!(clean_api_key("  \"Bearer eyJhbGciOiJIUzI1NiJ9.abc\"  "), "eyJhbGciOiJIUzI1NiJ9.abc");
+        assert_eq!(clean_api_key("'1234567890abcdef'"), "1234567890abcdef");
+        assert_eq!(clean_api_key("bearer  token_val"), "token_val");
+    }
+
+    #[test]
+    fn key_fingerprint_separates_distinct_keys() {
+        let a = api_key_fingerprint("key_one");
+        let b = api_key_fingerprint("key_two");
+        assert_ne!(a, b);
+        assert_eq!(a, api_key_fingerprint("key_one"));
+    }
 }

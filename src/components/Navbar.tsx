@@ -1,4 +1,14 @@
-import { Bookmark, Database, Film, Home, Search, Settings, Tv } from "lucide-react";
+import {
+  Bookmark,
+  Cloud,
+  Database,
+  Film,
+  Home,
+  RefreshCw,
+  Search,
+  Settings,
+  Tv,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { isTouchPhoneViewport } from "../lib/androidBridge";
 import { useAppStore, type ActiveTab } from "../store/useAppStore";
@@ -17,6 +27,9 @@ export function Navbar() {
     setActiveTab,
     setSearchOpen,
     setSettingsOpen,
+    setSyncOpen,
+    syncing,
+    lastSyncError,
     settings,
     playerSession,
     isPipMode,
@@ -37,6 +50,7 @@ export function Navbar() {
 
   const missingApiKey =
     !settings?.tmdb_api_key?.trim() && settings?.has_builtin_tmdb_key !== "true";
+  const isSynced = (settings?.sync_code || "").trim().length >= 12;
 
   return (
     <>
@@ -98,6 +112,40 @@ export function Navbar() {
                 <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-white/10 text-zinc-300 rounded">
                   Ctrl K
                 </kbd>
+              )}
+            </button>
+
+            <button
+              onClick={() => setSyncOpen(true)}
+              className={`relative flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-full border text-sm transition-all duration-200 cursor-pointer ${
+                isSynced
+                  ? "bg-sky-500/12 hover:bg-sky-500/20 border-sky-500/30 text-sky-300"
+                  : "bg-white/8 hover:bg-white/14 border-white/10 text-zinc-300 hover:text-white"
+              }`}
+              title={
+                syncing
+                  ? "Syncing across devices..."
+                  : isSynced
+                  ? lastSyncError
+                    ? "Cloud Sync issue — tap to fix"
+                    : "Cloud Sync connected — tap to manage or pair"
+                  : "Sync watch history across devices"
+              }
+            >
+              {syncing ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
+              ) : (
+                <Cloud className="w-4 h-4" />
+              )}
+              <span className="hidden lg:inline text-xs font-medium">
+                {syncing ? "Syncing" : isSynced ? "Synced" : "Sync"}
+              </span>
+              {isSynced && !syncing && (
+                <span
+                  className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[#0B0B0F] ${
+                    lastSyncError ? "bg-red-500" : "bg-emerald-400"
+                  }`}
+                />
               )}
             </button>
 

@@ -118,6 +118,25 @@ export interface WatchlistItem {
   addedAt: number;
 }
 
+export interface WatchHistoryEntry {
+  id: number;
+  tmdbId: number;
+  mediaType: MediaType;
+  season: number;
+  episode: number;
+  watchedAt: number;
+}
+
+export interface SyncResult {
+  syncedAt: number;
+  pushedProgress: number;
+  pulledProgress: number;
+  pushedWatchlist: number;
+  pulledWatchlist: number;
+  pushedHistory: number;
+  pulledHistory: number;
+}
+
 export interface SubtitleTrack {
   url: string;
   proxiedUrl: string;
@@ -202,5 +221,9 @@ export interface AppSettings {
   isp_tunnel_mode?: string;
   has_builtin_tmdb_key?: string;
   update_manifest_url?: string;
+  sync_code?: string;
+  sync_supabase_url?: string;
+  sync_supabase_key?: string;
+  sync_last_at?: string;
   [key: string]: string | undefined;
 }

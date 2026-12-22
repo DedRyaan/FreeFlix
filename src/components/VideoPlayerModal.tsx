@@ -145,6 +145,7 @@ export function VideoPlayerModal() {
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [hudActivityNonce, setHudActivityNonce] = useState(0);
 
   const [qualities, setQualities] = useState<QualityOption[]>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
@@ -161,12 +162,9 @@ export function VideoPlayerModal() {
   const [useIspTunnel, setUseIspTunnel] = useState<boolean>(false);
 
   const [autoSkipIntro, setAutoSkipIntro] = useState<boolean>(true);
-  const [introWindow, setIntroWindow] = useState<{ start: number; end: number }>({
-    start: 2,
-    end: 85,
-  });
+  const [introWindow, setIntroWindow] = useState<{ start: number; end: number } | null>(null);
   const [creditsStartSecs, setCreditsStartSecs] = useState<number | null>(null);
-  const [introSourceLabel, setIntroSourceLabel] = useState<string>("Default");
+  const [introSourceLabel, setIntroSourceLabel] = useState<string>("");
   const [segmentsLoaded, setSegmentsLoaded] = useState<boolean>(false);
   const [introSkipped, setIntroSkipped] = useState<boolean>(false);
   const [introToast, setIntroToast] = useState<{ prevPos: number; targetPos: number } | null>(
@@ -381,12 +379,13 @@ export function VideoPlayerModal() {
     setEmbedLang(settings?.default_subtitle_lang || "en");
     const skipEnabled = settings?.auto_skip_intro !== "false";
     setAutoSkipIntro(skipEnabled);
-    const skipDur = Math.max(30, Number(settings?.intro_skip_secs || 85) || 85);
-    setIntroWindow({ start: 2, end: skipDur });
+    setIntroWindow(null);
     setCreditsStartSecs(null);
-    setIntroSourceLabel("Default");
+    setIntroSourceLabel("");
     setSegmentsLoaded(false);
     setIntroSkipped(false);
+    setControlsVisible(true);
+    setHudActivityNonce((n) => n + 1);
     setIntroToast(null);
     setPlaybackFinished(false);
     setPlaybackRate(1);
@@ -512,7 +511,12 @@ export function VideoPlayerModal() {
     return () => {
       cancelled = true;
     };
-  }, [playerSession]);
+  }, [
+    playerSession?.tmdbId,
+    playerSession?.mediaType,
+    playerSession?.season,
+    playerSession?.episode,
+  ]);
 
   const embedUrl = useMemo(() => {
     if (!activeSource || activeSource.sourceType !== "embed") return null;
@@ -524,14 +528,16 @@ export function VideoPlayerModal() {
       let startAt = Math.floor(seekTimestampRef.current);
 
       // For PrimeWire / VidFast / VidLink TV episodes starting near 0 with Auto Skip Intro enabled
-      // and intro starting near 0 (<= 5s), jump past exact intro at initial load.
+      // and a verified intro starting near 0 (<= 5s), jump past exact intro at initial load.
       if (
         (isPrimeWire || isVidFast || isVidLink) &&
         playerSession?.mediaType === "tv" &&
         autoSkipIntro &&
         !introSkipped &&
         startAt < 3 &&
-        introWindow.start <= 5
+        introWindow !== null &&
+        introWindow.start <= 5 &&
+        introWindow.end > 3
       ) {
         startAt = Math.ceil(introWindow.end);
       }
@@ -633,6 +639,9 @@ export function VideoPlayerModal() {
           posterPath: playerSession.posterPath,
           backdropPath: playerSession.backdropPath,
           episodeTitle: playerSession.episodeTitle,
+        })
+        .then(() => {
+          useAppStore.getState().scheduleAutoSync(150, true);
         })
         .catch(() => {});
     },
@@ -744,7 +753,12 @@ export function VideoPlayerModal() {
     return () => {
       cancelled = true;
     };
-  }, [playerSession]);
+  }, [
+    playerSession?.tmdbId,
+    playerSession?.mediaType,
+    playerSession?.season,
+    playerSession?.episode,
+  ]);
 
   const sendEmbedCommand = useCallback(
     (action: string, value?: number) => {
@@ -1072,9 +1086,11 @@ export function VideoPlayerModal() {
           }
         }
 
-        // Auto skip intro when playback enters [introWindow.start, introWindow.end - 3]
+        // Auto skip intro when playback enters a verified [introWindow.start, introWindow.end - 3]
         if (
           playerSession?.mediaType === "tv" &&
+          segmentsLoaded &&
+          introWindow !== null &&
           autoSkipIntro &&
           !introSkipped &&
           !isVidCore &&
@@ -1140,6 +1156,7 @@ export function VideoPlayerModal() {
     },
     [
       playerSession,
+      segmentsLoaded,
       autoSkipIntro,
       introSkipped,
       isVidCore,
@@ -1500,16 +1517,53 @@ export function VideoPlayerModal() {
     return () => window.clearTimeout(timer);
   }, [countdownSecs, nextEpisodeInfo, playerSession, saveProgress, duration, startPlayback]);
 
-  // Controls auto-hide on mouse inactivity
+  // Auto-hide controls after 3.5s of inactivity whenever media is actively playing
+  useEffect(() => {
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    const shouldAutoHide =
+      Boolean(playerSession) &&
+      controlsVisible &&
+      playing &&
+      !openMenu &&
+      !scrubPreview?.active &&
+      !isPipMode &&
+      !isMobileMiniPlayer &&
+      (!isEmbedSource || embedStreamStarted);
+
+    if (!shouldAutoHide) return;
+
+    hideTimerRef.current = window.setTimeout(() => {
+      setControlsVisible(false);
+      hideTimerRef.current = null;
+    }, 3500);
+
+    return () => {
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+  }, [
+    playerSession,
+    controlsVisible,
+    playing,
+    openMenu,
+    scrubPreview?.active,
+    isPipMode,
+    isMobileMiniPlayer,
+    isEmbedSource,
+    embedStreamStarted,
+    hudActivityNonce,
+  ]);
+
+  // Controls activity helpers
   const bumpControls = useCallback(() => {
     setControlsVisible(true);
-    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = window.setTimeout(() => {
-      if ((isEmbedSource || (videoRef.current && !videoRef.current.paused)) && !openMenu) {
-        setControlsVisible(false);
-      }
-    }, 3000);
-  }, [openMenu, isEmbedSource]);
+    setHudActivityNonce((n) => n + 1);
+  }, []);
 
   const handleContainerMouseMove = useCallback(() => {
     if (Date.now() - lastTouchAtRef.current < 1000) return;
@@ -1518,23 +1572,12 @@ export function VideoPlayerModal() {
 
   const toggleControlsVisibility = useCallback(() => {
     setControlsVisible((prev) => {
-      if (prev) {
-        if (hideTimerRef.current) {
-          window.clearTimeout(hideTimerRef.current);
-          hideTimerRef.current = null;
-        }
-        return false;
-      }
+      if (prev) return false;
       lastHudShownAtRef.current = Date.now();
-      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = window.setTimeout(() => {
-        if ((isEmbedSource || (videoRef.current && !videoRef.current.paused)) && !openMenu) {
-          setControlsVisible(false);
-        }
-      }, 3000);
+      setHudActivityNonce((n) => n + 1);
       return true;
     });
-  }, [openMenu, isEmbedSource]);
+  }, []);
 
   const changeSpeed = useCallback(
     (rate: number) => {
@@ -1736,6 +1779,7 @@ export function VideoPlayerModal() {
 
   const handleExit = useCallback(() => {
     saveProgress();
+    useAppStore.getState().scheduleAutoSync(50, true);
     if (document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     }
@@ -1894,6 +1938,10 @@ export function VideoPlayerModal() {
 
   const showManualSkipIntro =
     playerSession?.mediaType === "tv" &&
+    segmentsLoaded &&
+    introWindow !== null &&
+    duration > 0 &&
+    (!isEmbedSource || embedStreamStarted) &&
     !introSkipped &&
     currentTime >= introWindow.start &&
     currentTime < introWindow.end - 2;
@@ -2344,6 +2392,8 @@ export function VideoPlayerModal() {
 
             if (
               playerSession.mediaType === "tv" &&
+              segmentsLoaded &&
+              introWindow !== null &&
               autoSkipIntro &&
               !introSkipped &&
               v.currentTime >= Math.max(1, introWindow.start) &&
@@ -2871,7 +2921,7 @@ export function VideoPlayerModal() {
       )}
 
       {/* Manual Skip Intro Floating Button */}
-      {!isPipMode && !inMiniBar && showManualSkipIntro && !introToast && (
+      {!isPipMode && !inMiniBar && showManualSkipIntro && introWindow && !introToast && (
         <button
           onClick={() => performSkipIntro(introWindow.end)}
           className="absolute bottom-16 sm:bottom-24 right-3 sm:right-8 z-30 flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-white text-black font-bold text-xs sm:text-sm hover:bg-zinc-200 shadow-2xl transition-transform hover:scale-105 cursor-pointer"
@@ -2959,7 +3009,7 @@ export function VideoPlayerModal() {
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              {showManualSkipIntro && (
+              {showManualSkipIntro && introWindow && (
                 <button
                   onClick={() => performSkipIntro(introWindow.end)}
                   className="px-2 py-0.5 rounded-full bg-white text-black text-[10px] font-bold hover:bg-zinc-200 cursor-pointer flex items-center gap-1"

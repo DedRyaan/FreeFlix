@@ -7,7 +7,7 @@ import type { Genre, MediaItem, MediaType } from "../types/media";
 import { MediaCard } from "./MediaCard";
 
 export function SearchModal() {
-  const { searchOpen, setSearchOpen } = useAppStore();
+  const { searchOpen, setSearchOpen, catalogVersion } = useAppStore();
   const [query, setQuery] = useState("");
   const [mediaFilter, setMediaFilter] = useState<"all" | MediaType>("all");
   const [yearFilter, setYearFilter] = useState<string>("");
@@ -51,7 +51,7 @@ export function SearchModal() {
         .then(setGenres)
         .catch(() => {});
     }
-  }, [searchOpen, mediaFilter]);
+  }, [searchOpen, mediaFilter, catalogVersion]);
 
   // Debounced (250ms) live search or genre/year discovery
   useEffect(() => {
@@ -102,7 +102,7 @@ export function SearchModal() {
     }, 250);
 
     return () => clearTimeout(timer);
-  }, [query, mediaFilter, yearFilter, genreFilter, searchOpen]);
+  }, [query, mediaFilter, yearFilter, genreFilter, searchOpen, catalogVersion]);
 
   const years = useMemo(() => {
     const cur = new Date().getFullYear();

@@ -8,6 +8,7 @@ pub mod intro;
 pub mod primewire;
 pub mod proxy;
 pub mod stream;
+pub mod sync;
 pub mod tmdb;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -35,6 +36,7 @@ use crate::intro::IntroClient;
 use crate::primewire::PrimeWireClient;
 use crate::proxy::{start_proxy_server_with_tunnel, ProxyState};
 use crate::stream::ProviderManager;
+use crate::sync::SyncClient;
 use crate::tmdb::TmdbClient;
 
 static ANDROID_ADBLOCK: OnceLock<AdblockEngine> = OnceLock::new();
@@ -100,6 +102,7 @@ pub struct AppState {
     pub primewire: PrimeWireClient,
     pub proxy: ProxyState,
     pub providers: ProviderManager,
+    pub sync: SyncClient,
     pub http: Client,
     pub doh: DohResolver,
 }
@@ -1570,6 +1573,7 @@ pub fn run() {
 
             let providers =
                 ProviderManager::new(http.clone(), db.clone(), caches.clone(), proxy.clone());
+            let sync = SyncClient::new(http.clone(), db.clone());
 
             app.manage(WindowModeState::default());
             app.manage(AppState {
@@ -1580,6 +1584,7 @@ pub fn run() {
                 primewire,
                 proxy,
                 providers,
+                sync,
                 http,
                 doh: doh.clone(),
             });
@@ -1799,6 +1804,7 @@ pub fn run() {
             commands::is_in_watchlist,
             commands::record_watch_history,
             commands::list_watch_history,
+            commands::sync_now,
             commands::tmdb_get_home_feed,
             commands::tmdb_search,
             commands::tmdb_discover,

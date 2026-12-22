@@ -10,6 +10,7 @@ use crate::error::{AppError, AppResult};
 use crate::intro::MediaSegments;
 use crate::primewire::{PrimeWireCatalog, PrimeWireDetails};
 use crate::stream::StreamSource;
+use crate::sync::SyncResult;
 use crate::tmdb::{Genre, HomeFeed, MediaDetails, SearchResponse, SeasonDetails};
 use crate::AppState;
 
@@ -30,6 +31,7 @@ pub struct UpdateCheckResult {
     pub version: Option<String>,
     pub body: Option<String>,
     pub date: Option<String>,
+    pub apk_url: Option<String>,
 }
 
 // ---- Settings ----
@@ -67,12 +69,11 @@ pub async fn update_setting(
         .map_err(|e| crate::error::AppError::Internal(e.to_string()))??;
 
     if key_clone == "tmdb_api_key" {
-        caches.tmdb.invalidate_all();
+        caches.clear_tmdb_async().await;
     } else if key_clone == "doh_enabled" {
         state.doh.set_enabled(val_clone != "false");
         state.doh.clear_cache();
-        caches.streams.invalidate_all();
-        caches.tmdb.invalidate_all();
+        caches.clear_all_async().await;
     } else if key_clone == "isp_tunnel_mode"
         || key_clone == "stream_addon_url"
         || key_clone == "primewire_domain"
@@ -118,14 +119,13 @@ pub async fn update_settings_batch(
     if let Some(enabled) = doh_toggle {
         state.doh.set_enabled(enabled);
         state.doh.clear_cache();
-        caches.tmdb.invalidate_all();
-        caches.streams.invalidate_all();
-    }
-    if has_tmdb_key {
-        caches.tmdb.invalidate_all();
+        caches.clear_all_async().await;
+    } else if has_tmdb_key {
+        caches.clear_tmdb_async().await;
     }
     if has_stream_cfg {
         caches.streams.invalidate_all();
+        caches.streams.run_pending_tasks().await;
     }
     if let Some(mb) = buffer_mb {
         proxy.set_buffer_limit_mb(mb);
@@ -270,6 +270,16 @@ pub async fn list_watch_history(
         .map_err(|e| crate::error::AppError::Internal(e.to_string()))?
 }
 
+// ---- Cloud Sync ----
+
+#[tauri::command]
+pub async fn sync_now(
+    state: State<'_, AppState>,
+    force_full: Option<bool>,
+) -> AppResult<Option<SyncResult>> {
+    state.sync.sync_now(force_full.unwrap_or(false)).await
+}
+
 // ---- TMDB ----
 
 #[tauri::command]
@@ -333,7 +343,7 @@ pub async fn tmdb_get_season(
 
 #[tauri::command]
 pub async fn clear_caches(state: State<'_, AppState>) -> AppResult<()> {
-    state.caches.clear_all();
+    state.caches.clear_all_async().await;
     if let Ok(mut buf) = state.proxy.buffer.lock() {
         buf.clear();
     }
@@ -641,6 +651,22 @@ pub async fn check_for_updates(
             .unwrap_or(&current_version)
             .to_string();
         let available = is_newer_semver(&remote_version, &current_version);
+        let clean_ver = remote_version.trim_start_matches('v');
+        let apk_url = if available {
+            json.get("platforms")
+                .and_then(|p| p.get("android-arm64"))
+                .and_then(|a| a.get("url"))
+                .and_then(|u| u.as_str())
+                .or_else(|| json.get("android_apk_url").and_then(|u| u.as_str()))
+                .map(str::to_string)
+                .or_else(|| {
+                    Some(format!(
+                        "https://github.com/DedRyaan/FreeFlix/releases/download/v{clean_ver}/FreeFlix_android_arm64.apk"
+                    ))
+                })
+        } else {
+            None
+        };
 
         return Ok(UpdateCheckResult {
             available,
@@ -648,6 +674,7 @@ pub async fn check_for_updates(
             version: if available { Some(remote_version) } else { None },
             body: json.get("notes").and_then(|v| v.as_str()).map(str::to_string),
             date: json.get("pub_date").and_then(|v| v.as_str()).map(str::to_string),
+            apk_url,
         });
     }
 
@@ -668,6 +695,7 @@ pub async fn check_for_updates(
                 version: Some(u.version),
                 body: u.body,
                 date: u.date.map(|d| d.to_string()),
+                apk_url: None,
             }),
             None => Ok(UpdateCheckResult {
                 available: false,
@@ -675,6 +703,7 @@ pub async fn check_for_updates(
                 version: None,
                 body: None,
                 date: None,
+                apk_url: None,
             }),
         }
     }
@@ -689,12 +718,18 @@ pub async fn install_update(
     {
         let _ = (app, state);
         return Err(AppError::InvalidInput(
-            "In-app updates are desktop-only; download new APKs from GitHub Releases.".into(),
+            "Use the native Android APK installer prompt to install updates.".into(),
         ));
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
+        use std::sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc,
+        };
+        use tauri::Emitter;
+
         let custom_url = state.db.get_setting("update_manifest_url").ok().flatten();
         let updater = build_updater(&app, custom_url)?;
         let Some(update) = updater
@@ -705,8 +740,25 @@ pub async fn install_update(
             return Err(AppError::InvalidInput("No update is currently available.".into()));
         };
 
+        let downloaded = Arc::new(AtomicU64::new(0));
+        let downloaded_cb = downloaded.clone();
+        let app_cb = app.clone();
+        let app_done = app.clone();
+
+        let _ = app.emit("freeflix://update-progress", 0u8);
         update
-            .download_and_install(|_chunk, _total| {}, || {})
+            .download_and_install(
+                move |chunk, total| {
+                    let cur = downloaded_cb.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+                    if let Some(t) = total.filter(|&v| v > 0) {
+                        let pct = ((cur as f64 / t as f64) * 100.0).round().clamp(0.0, 99.0) as u8;
+                        let _ = app_cb.emit("freeflix://update-progress", pct);
+                    }
+                },
+                move || {
+                    let _ = app_done.emit("freeflix://update-progress", 100u8);
+                },
+            )
             .await
             .map_err(|e| AppError::Internal(format!("Failed to install update: {e}")))?;
 

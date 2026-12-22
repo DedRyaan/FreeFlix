@@ -30,6 +30,18 @@ impl AppCaches {
         self.tmdb.invalidate_all();
         self.streams.invalidate_all();
     }
+
+    pub async fn clear_tmdb_async(&self) {
+        self.tmdb.invalidate_all();
+        self.tmdb.run_pending_tasks().await;
+    }
+
+    pub async fn clear_all_async(&self) {
+        self.tmdb.invalidate_all();
+        self.streams.invalidate_all();
+        self.tmdb.run_pending_tasks().await;
+        self.streams.run_pending_tasks().await;
+    }
 }
 
 impl Default for AppCaches {

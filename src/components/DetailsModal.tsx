@@ -27,6 +27,7 @@ export function DetailsModal() {
     isWatchlisted,
     toggleWatchlist,
     startPlayback,
+    catalogVersion,
   } = useAppStore();
 
   const [details, setDetails] = useState<MediaDetails | null>(null);
@@ -85,7 +86,7 @@ export function DetailsModal() {
     return () => {
       cancelled = true;
     };
-  }, [selectedMedia]);
+  }, [selectedMedia, catalogVersion]);
 
   useEffect(() => {
     if (!details || details.mediaType !== "tv") return;

@@ -20,6 +20,20 @@ def patch_manifest() -> None:
     with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
         xml = f.read()
 
+    if "android.permission.REQUEST_INSTALL_PACKAGES" not in xml:
+        xml = xml.replace(
+            '<uses-permission android:name="android.permission.INTERNET" />',
+            '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+            1,
+        )
+
+    if "android.permission.CAMERA" not in xml:
+        xml = xml.replace(
+            '<uses-permission android:name="android.permission.INTERNET" />',
+            '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />',
+            1,
+        )
+
     if "usesCleartextTraffic" in xml:
         xml = re.sub(
             r'android:usesCleartextTraffic="[^"]*"',
@@ -66,6 +80,18 @@ def patch_manifest() -> None:
             '<activity android:screenOrientation="unspecified"',
             1,
         )
+
+    if 'android:scheme="freeflix"' not in xml:
+        deep_link_filter = (
+            '            <intent-filter>\n'
+            '                <action android:name="android.intent.action.VIEW" />\n'
+            '                <category android:name="android.intent.category.DEFAULT" />\n'
+            '                <category android:name="android.intent.category.BROWSABLE" />\n'
+            '                <data android:scheme="freeflix" android:host="sync" />\n'
+            '            </intent-filter>\n'
+            '        </activity>'
+        )
+        xml = xml.replace("        </activity>", deep_link_filter, 1)
 
     with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
         f.write(xml)
@@ -122,10 +148,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -149,6 +178,10 @@ class MainActivity : TauriActivity() {{
   private var pipAspectHeight: Int = 9
   private var customFullscreenContainer: FrameLayout? = null
   private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+  private var pendingUpdateApk: File? = null
+  private var awaitingInstallPermission: Boolean = false
+  @Volatile private var updateDownloadInFlight: Boolean = false
+  @Volatile private var pendingSyncCode: String = ""
 
   override fun onCreate(savedInstanceState: Bundle?) {{
     super.onCreate(savedInstanceState)
@@ -213,6 +246,28 @@ class MainActivity : TauriActivity() {{
     window.decorView.post {{
       attachBridgeIfNeeded()
     }}
+    handleDeepLinkIntent(intent)
+  }}
+
+  override fun onNewIntent(intent: Intent) {{
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleDeepLinkIntent(intent)
+  }}
+
+  private fun handleDeepLinkIntent(intent: Intent?) {{
+    val data = intent?.data ?: return
+    if (data.scheme != "freeflix" || data.host != "sync") return
+    val code = data.getQueryParameter("code")?.trim() ?: return
+    if (code.length < 12) return
+    pendingSyncCode = code
+    val escaped = code.replace("\\\\", "\\\\\\\\").replace("'", "\\\\'")
+    attachedWebView?.post {{
+      attachedWebView?.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('freeflix:pair-code', {{ detail: {{ code: '$escaped' }} }}));",
+        null
+      )
+    }}
   }}
 
   override fun onWebViewCreate(webView: WebView) {{
@@ -233,6 +288,16 @@ class MainActivity : TauriActivity() {{
   override fun onResume() {{
     super.onResume()
     attachBridgeIfNeeded()
+    if (awaitingInstallPermission && pendingUpdateApk != null) {{
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {{
+        val apk = pendingUpdateApk
+        awaitingInstallPermission = false
+        pendingUpdateApk = null
+        if (apk != null && apk.exists()) {{
+          launchApkInstaller(apk)
+        }}
+      }}
+    }}
     if (isImmersivePlayer || isInPipMode || customFullscreenContainer != null) {{
       applySystemBarVisibility(hide = true)
     }}
@@ -680,10 +745,51 @@ class MainActivity : TauriActivity() {{
         applySystemBarVisibility(hide = false)
       }}
     }}
+  }}
 
-    @JavascriptInterface
-    fun setIspBypassEnabled(enabled: Boolean) {{
-      ispBypassEnabled = enabled
+  private fun emitUpdateProgress(progress: Int, status: String, message: String) {{
+    val safeMsg = message
+      .replace("\\\\", "\\\\\\\\")
+      .replace("'", "\\\\'")
+      .replace("\\n", " ")
+      .replace("\\r", " ")
+    runOnUiThread {{
+      attachedWebView?.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('freeflix:update-progress', {{ detail: {{ progress: $progress, status: '$status', message: '$safeMsg' }} }}));",
+        null
+      )
+    }}
+  }}
+
+  private fun launchApkInstaller(apkFile: File) {{
+    runOnUiThread {{
+      try {{
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {{
+          pendingUpdateApk = apkFile
+          awaitingInstallPermission = true
+          emitUpdateProgress(
+            100,
+            "permission",
+            "Allow 'Install unknown apps' for FreeFlix to finish updating."
+          )
+          val permIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:$packageName")
+          )
+          permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          startActivity(permIntent)
+          return@runOnUiThread
+        }}
+        val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {{
+          setDataAndType(apkUri, "application/vnd.android.package-archive")
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }}
+        emitUpdateProgress(100, "installing", "Opening Android installer...")
+        startActivity(installIntent)
+      }} catch (e: Exception) {{
+        emitUpdateProgress(0, "error", "Installer launch failed: ${{e.message ?: "unknown error"}}")
+      }}
     }}
   }}
 
@@ -879,6 +985,104 @@ class MainActivity : TauriActivity() {{
           startActivity(intent)
         }} catch (_: Exception) {{}}
       }}
+    }}
+
+    @JavascriptInterface
+    fun consumePendingSyncCode(): String {{
+      val code = pendingSyncCode
+      pendingSyncCode = ""
+      return code
+    }}
+
+    @JavascriptInterface
+    fun downloadAndInstallApk(url: String): Boolean {{
+      if (!url.startsWith("https://") && !url.startsWith("http://")) {{
+        emitUpdateProgress(0, "error", "Invalid APK download URL.")
+        return false
+      }}
+      if (updateDownloadInFlight) {{
+        return true
+      }}
+      updateDownloadInFlight = true
+      emitUpdateProgress(0, "downloading", "Connecting to release server...")
+
+      Thread {{
+        var conn: HttpURLConnection? = null
+        try {{
+          var currentUrl = url
+          var hops = 0
+          while (hops < 6) {{
+            conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {{
+              instanceFollowRedirects = false
+              connectTimeout = 15000
+              readTimeout = 30000
+              setRequestProperty("User-Agent", "FreeFlix-Android-Updater/1.0")
+            }}
+            val code = conn.responseCode
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {{
+              val loc = conn.getHeaderField("Location") ?: throw IllegalStateException("Redirect missing Location header")
+              currentUrl = URL(URL(currentUrl), loc).toString()
+              conn.disconnect()
+              conn = null
+              hops += 1
+              continue
+            }}
+            if (code !in 200..299) {{
+              throw IllegalStateException("Download failed with HTTP $code")
+            }}
+            break
+          }}
+          val activeConn = conn ?: throw IllegalStateException("Too many redirects while downloading APK")
+          val totalBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {{
+            activeConn.contentLengthLong
+          }} else {{
+            activeConn.contentLength.toLong()
+          }}
+          val updatesDir = File(cacheDir, "updates").apply {{ mkdirs() }}
+          val targetFile = File(updatesDir, "FreeFlix-update.apk")
+          if (targetFile.exists()) targetFile.delete()
+
+          var downloaded = 0L
+          var lastPct = -1
+          var lastEmitMs = 0L
+          activeConn.inputStream.use {{ input ->
+            FileOutputStream(targetFile).use {{ output ->
+              val buf = ByteArray(16 * 1024)
+              while (true) {{
+                val n = input.read(buf)
+                if (n <= 0) break
+                output.write(buf, 0, n)
+                downloaded += n
+                val now = System.currentTimeMillis()
+                val pct = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99) else 0
+                if ((pct >= lastPct + 2 && now - lastEmitMs >= 150L) || now - lastEmitMs >= 500L) {{
+                  lastPct = pct
+                  lastEmitMs = now
+                  val mbDone = String.format("%.1f", downloaded / (1024.0 * 1024.0))
+                  val msg = if (totalBytes > 0L) {{
+                    val mbTotal = String.format("%.1f", totalBytes / (1024.0 * 1024.0))
+                    "Downloading update ($mbDone / $mbTotal MB)..."
+                  }} else {{
+                    "Downloading update ($mbDone MB)..."
+                  }}
+                  emitUpdateProgress(pct, "downloading", msg)
+                }}
+              }}
+              output.flush()
+            }}
+          }}
+          if (targetFile.length() < 100_000L) {{
+            throw IllegalStateException("Downloaded APK looks incomplete (${{targetFile.length()}} bytes)")
+          }}
+          launchApkInstaller(targetFile)
+        }} catch (e: Exception) {{
+          emitUpdateProgress(0, "error", "Update failed: ${{e.message ?: "unknown error"}}")
+        }} finally {{
+          try {{ conn?.disconnect() }} catch (_: Exception) {{}}
+          updateDownloadInFlight = false
+        }}
+      }}.start()
+      return true
     }}
   }}
 }}

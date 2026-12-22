@@ -1,12 +1,38 @@
-import { Check, Download, KeyRound, RefreshCw, Save, Server, Trash2, X } from "lucide-react";
+import {
+  Check,
+  Cloud,
+  Download,
+  KeyRound,
+  QrCode,
+  RefreshCw,
+  Save,
+  Server,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { isAndroidPlatform } from "../lib/androidBridge";
-import { api, type ProxyStats, type UpdateCheckResult } from "../lib/tauri";
+import { formatRelativeSyncTime } from "../lib/syncCode";
+import { api, type ProxyStats } from "../lib/tauri";
 import { useAppStore } from "../store/useAppStore";
 
 export function SettingsModal() {
-  const { settings, settingsOpen, setSettingsOpen, saveSettings } =
-    useAppStore();
+  const {
+    settings,
+    settingsOpen,
+    setSettingsOpen,
+    setSyncOpen,
+    saveSettings,
+    syncing,
+    lastSyncError,
+    updateInfo,
+    updateChecking,
+    updateInstalling,
+    updateProgress,
+    updateStatusMessage,
+    checkUpdates,
+    installAvailableUpdate,
+  } = useAppStore();
 
   const [tmdbKey, setTmdbKey] = useState("");
   const [primewireDomain, setPrimewireDomain] = useState("https://primewire.mov");
@@ -27,12 +53,9 @@ export function SettingsModal() {
   const [bufferMb, setBufferMb] = useState("64");
   const [updateManifestUrl, setUpdateManifestUrl] = useState("");
   const [appVersion, setAppVersion] = useState("0.1.0");
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [installingUpdate, setInstallingUpdate] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
-  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [cacheCleared, setCacheCleared] = useState(false);
   const [proxyStats, setProxyStats] = useState<ProxyStats | null>(null);
 
@@ -57,8 +80,8 @@ export function SettingsModal() {
       setBufferMb(settings.proxy_buffer_size_mb || "64");
       setUpdateManifestUrl(settings.update_manifest_url || "");
       setSavedToast(false);
+      setSaveError(null);
       setCacheCleared(false);
-      setUpdateMessage(null);
       api.getAppVersion().then(setAppVersion).catch(() => {});
       api.getProxyStats().then(setProxyStats).catch(() => {});
     }
@@ -68,6 +91,7 @@ export function SettingsModal() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError(null);
     setSaving(true);
     try {
       await saveSettings({
@@ -92,6 +116,12 @@ export function SettingsModal() {
       });
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2500);
+    } catch (err: unknown) {
+      setSaveError(
+        typeof err === "object" && err !== null && "message" in err
+          ? String((err as { message: unknown }).message)
+          : String(err)
+      );
     } finally {
       setSaving(false);
     }
@@ -105,56 +135,18 @@ export function SettingsModal() {
   };
 
   const handleCheckUpdates = async () => {
-    setCheckingUpdate(true);
-    setUpdateMessage(null);
-    try {
-      if (updateManifestUrl.trim() !== (settings?.update_manifest_url || "")) {
-        await saveSettings({ update_manifest_url: updateManifestUrl.trim() });
-      }
-      const res = await api.checkForUpdates();
-      setUpdateInfo(res);
-      if (!res.available) {
-        setUpdateMessage(`You are on the latest version (v${res.currentVersion}).`);
-      }
-    } catch (err: unknown) {
-      const msg =
-        typeof err === "object" && err !== null && "message" in err
-          ? String((err as { message: unknown }).message)
-          : String(err);
-      setUpdateMessage(msg);
-      setUpdateInfo(null);
-    } finally {
-      setCheckingUpdate(false);
+    if (updateManifestUrl.trim() !== (settings?.update_manifest_url || "")) {
+      await saveSettings({ update_manifest_url: updateManifestUrl.trim() });
     }
+    await checkUpdates(false);
   };
 
   const handleInstallUpdate = async () => {
-    if (isAndroidPlatform()) {
-      const targetVer = updateInfo?.version ? `v${updateInfo.version}` : "latest";
-      const apkUrl =
-        targetVer === "latest"
-          ? "https://github.com/DedRyaan/FreeFlix/releases/latest/download/FreeFlix_android_arm64.apk"
-          : `https://github.com/DedRyaan/FreeFlix/releases/download/${targetVer}/FreeFlix_android_arm64.apk`;
-      if (window.FreeFlixAndroid?.openExternalUrl) {
-        window.FreeFlixAndroid.openExternalUrl(apkUrl);
-      } else {
-        window.open(apkUrl, "_blank");
-      }
-      return;
-    }
-    setInstallingUpdate(true);
-    setUpdateMessage("Downloading and verifying signed update...");
-    try {
-      await api.installUpdate();
-    } catch (err: unknown) {
-      const msg =
-        typeof err === "object" && err !== null && "message" in err
-          ? String((err as { message: unknown }).message)
-          : String(err);
-      setUpdateMessage(msg);
-      setInstallingUpdate(false);
-    }
+    await installAvailableUpdate();
   };
+
+  const isSyncLinked = (settings?.sync_code || "").trim().length >= 12;
+  const lastSyncedTs = Number(settings?.sync_last_at || 0);
 
   return (
     <div
@@ -182,13 +174,17 @@ export function SettingsModal() {
                 <KeyRound className="w-3.5 h-3.5 text-red-500" />
                 TMDB API Key or Read Access Token
               </span>
-              {settings?.has_builtin_tmdb_key === "true" ? (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold normal-case">
+              {tmdbKey.trim().length > 0 ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold normal-case whitespace-nowrap shrink-0">
+                  Custom Key Active
+                </span>
+              ) : settings?.has_builtin_tmdb_key === "true" ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold normal-case whitespace-nowrap shrink-0">
                   Built-in Key Active
                 </span>
               ) : (
-                <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/35 text-blue-300 text-[10px] font-bold normal-case">
-                  Keyless Catalog Fallback Active
+                <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/35 text-blue-300 text-[10px] font-bold normal-case whitespace-nowrap shrink-0">
+                  Keyless Fallback Active
                 </span>
               )}
             </label>
@@ -291,20 +287,7 @@ export function SettingsModal() {
             </p>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Primary PrimeWire Domain
-            </label>
-            <input
-              type="url"
-              value={primewireDomain}
-              onChange={(e) => setPrimewireDomain(e.target.value)}
-              placeholder="https://primewire.mov"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0F] border border-white/12 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-red-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 Preferred Quality
@@ -502,6 +485,43 @@ export function SettingsModal() {
             </label>
           </div>
 
+          {/* Cross-Device Cloud Sync Shortcut */}
+          <div className="p-4 rounded-xl bg-[#0B0B0F] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-semibold text-white flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>Cloud Sync (PC &amp; Android)</span>
+                {isSyncLinked && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      lastSyncError
+                        ? "bg-red-500/15 text-red-300 border border-red-500/30"
+                        : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                    }`}
+                  >
+                    {syncing ? "Syncing..." : lastSyncError ? "Issue" : "Linked"}
+                  </span>
+                )}
+              </p>
+              <p className="text-xs text-zinc-500">
+                {isSyncLinked
+                  ? `Last synced: ${formatRelativeSyncTime(lastSyncedTs)}`
+                  : "Pair devices instantly with a QR code or simple word code — no account needed."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setSyncOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-black text-xs font-bold cursor-pointer shrink-0"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>{isSyncLinked ? "Manage & QR" : "Set Up Sync"}</span>
+            </button>
+          </div>
+
           {/* App Updates & Signed Auto-Updater */}
           <div className="p-4 rounded-xl bg-[#0B0B0F] border border-white/10 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -511,18 +531,18 @@ export function SettingsModal() {
                 </p>
                 <p className="text-xs text-zinc-500">
                   {isAndroidPlatform()
-                    ? "Dedicated Android Mobile build (com.freeflix.mobile) — checks GitHub Releases for new APKs"
+                    ? "Dedicated Android Mobile build — downloads & installs new APKs in one click"
                     : "Signed in-app updates via Tauri Updater (custom or GitHub Releases manifest)"}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleCheckUpdates}
-                disabled={checkingUpdate || installingUpdate}
+                disabled={updateChecking || updateInstalling}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-                <span>{checkingUpdate ? "Checking..." : "Check Updates"}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${updateChecking ? "animate-spin" : ""}`} />
+                <span>{updateChecking ? "Checking..." : "Check Updates"}</span>
               </button>
             </div>
 
@@ -547,25 +567,40 @@ export function SettingsModal() {
                 <button
                   type="button"
                   onClick={handleInstallUpdate}
-                  disabled={installingUpdate}
+                  disabled={updateInstalling}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>
-                    {isAndroidPlatform()
-                      ? "Download APK"
-                      : installingUpdate
-                      ? "Installing..."
-                      : "Install & Restart"}
+                    {updateInstalling
+                      ? updateProgress !== null
+                        ? `${Math.round(updateProgress)}%`
+                        : "Updating..."
+                      : "Update Now"}
                   </span>
                 </button>
               </div>
             )}
 
-            {updateMessage && (
-              <p className="text-xs text-zinc-400 break-words">{updateMessage}</p>
+            {updateProgress !== null && updateInstalling && (
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-400 transition-all duration-150"
+                  style={{ width: `${Math.max(0, Math.min(100, Math.round(updateProgress)))}%` }}
+                />
+              </div>
+            )}
+
+            {updateStatusMessage && (
+              <p className="text-xs text-zinc-400 break-words">{updateStatusMessage}</p>
             )}
           </div>
+
+          {saveError && (
+            <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/25 rounded-lg px-3 py-2">
+              {saveError}
+            </p>
+          )}
 
           <div className="flex items-center justify-between pt-3 border-t border-white/10">
             <button
