@@ -251,9 +251,10 @@ jobs:
           if apk_matches:
               apk_name = os.path.basename(apk_matches[0])
               android_apk_url = f"{base_url}/{apk_name}"
-              platforms["android-arm64"] = {
-                  "url": android_apk_url,
-              }
+              # Do NOT put android-arm64 inside `platforms`: Tauri's desktop updater
+              # requires a `signature` field on every entry inside `platforms`, so an
+              # unsigned Android entry breaks Windows/Linux/macOS auto-updates.
+              # Android reads the top-level `android_apk_url` field instead.
 
           manifest = {
               "version": version,
